@@ -2,6 +2,7 @@ import {
   requirePermission,
   json,
 } from "./_auth.js";
+import { resolveUserScope } from "./_scope.js";
 
 const SCOPE_TYPES = [
   "student",
@@ -65,6 +66,20 @@ function validDate(value) {
 
 function now() {
   return new Date().toISOString();
+}
+
+function sponsorshipScopeSql(scope, params) {
+  if (scope.all) {
+    return "";
+  }
+
+  params.push(
+    Number(scope.userId) || 0
+  );
+
+  return `
+    AND s.sponsor_user_id = ?${params.length}
+  `;
 }
 
 function errorResponse(code, status = 400, extra = {}) {
@@ -518,6 +533,11 @@ export async function onRequestGet(context) {
   const id = url.searchParams.get("id");
 
   try {
+    const scope = await resolveUserScope(
+      db,
+      permission.user
+    );
+
     if (id) {
       if (!validId(id)) {
         return errorResponse(
@@ -531,6 +551,17 @@ export async function onRequestGet(context) {
       );
 
       if (!details) {
+        return errorResponse(
+          "SPONSORSHIP_NOT_FOUND",
+          404
+        );
+      }
+
+      if (
+        !scope.all &&
+        Number(details.sponsor_user_id) !==
+          Number(scope.userId)
+      ) {
         return errorResponse(
           "SPONSORSHIP_NOT_FOUND",
           404
@@ -623,6 +654,11 @@ export async function onRequestGet(context) {
     `;
 
     const params = [];
+
+    sql += sponsorshipScopeSql(
+      scope,
+      params
+    );
 
     if (status) {
       params.push(status);

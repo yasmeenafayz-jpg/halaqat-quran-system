@@ -1,4 +1,8 @@
 import { requirePermission } from "./_auth.js";
+import {
+  resolveUserScope,
+  pushIds,
+} from "./_scope.js";
 /**
  * الأوَّابين — Payments API
  *
@@ -101,6 +105,21 @@ function now() {
 /* =========================================================
    Related records
 ========================================================= */
+
+function paymentScopeSql(scope, params) {
+  if (scope.all) {
+    return "";
+  }
+
+  const studentPlaceholders = pushIds(
+    scope.studentIds,
+    params
+  );
+
+  return studentPlaceholders
+    ? ` AND p.student_id IN (${studentPlaceholders})`
+    : " AND 1 = 0";
+}
 
 async function getStudent(
   db,
@@ -668,6 +687,11 @@ export async function onRequestGet(
     ).toLowerCase();
 
   try {
+    const scope = await resolveUserScope(
+      db,
+      permission.user
+    );
+
     if (paymentId) {
       if (
         !validId(paymentId)
@@ -675,6 +699,35 @@ export async function onRequestGet(
         return errorResponse(
           "INVALID_PAYMENT_ID"
         );
+      }
+
+      if (!scope.all) {
+        const scopeParams = [
+          Number(paymentId),
+        ];
+
+        const scopeSql = paymentScopeSql(
+          scope,
+          scopeParams
+        );
+
+        const visible = await db
+          .prepare(`
+            SELECT 1
+            FROM payments p
+            WHERE p.id = ?1
+            ${scopeSql}
+            LIMIT 1
+          `)
+          .bind(...scopeParams)
+          .first();
+
+        if (!visible) {
+          return errorResponse(
+            "PAYMENT_NOT_FOUND",
+            404
+          );
+        }
       }
 
       const payment =
@@ -734,6 +787,11 @@ export async function onRequestGet(
     `;
 
     const params = [];
+
+    sql += paymentScopeSql(
+      scope,
+      params
+    );
 
     if (studentId) {
       if (

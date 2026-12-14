@@ -1,0 +1,89 @@
+# CLAUDE.md — أكاديمية الأوَّابين
+
+دليل العمل داخل هذا المستودع. اقرأه قبل أي تعديل.
+
+## ما هو المشروع
+
+نظام إدارة أكاديمية قرآن: طلبات التحاق، طالبات، معلمات، حلقات،
+جداول، حضور، حفظ ومراجعة، اختبارات، مدفوعات، كفالات، تقارير،
+إشعارات، مستندات، إعدادات، وسجل عمليات.
+
+- المستودع: `yasmeenafayz-jpg/halaqat-quran-system`
+- الفرع الأساسي: `main` (لا تعدّل عليه مباشرة)
+- الإنتاج: Cloudflare Pages + Functions + D1
+- الواجهة: Vite + JavaScript بدون إطار عمل، RTL، Mobile First، PWA
+
+## البنية
+
+```
+index.html            صفحة التطبيق
+src/main.js            نقطة البداية
+src/app.js             التطبيق كامل (واجهة + لوحات + وحدات)
+src/styles/app.css     التنسيق الأساسي
+src/styles/public.css  هوية الصفحات العامة واللوحات
+functions/api/*.js     Cloudflare Functions (كل ملف = واجهة API)
+functions/api/_auth.js المصادقة والصلاحيات والتدقيق
+functions/api/_scope.js نطاق البيانات حسب الدور
+migrations/*.sql       مخطط D1 (55 ملفًا حتى الآن)
+scripts/api-smoke.mjs  اختبار API محلي
+docs/                  القرارات والحالة وتعليمات النشر
+```
+
+## الأوامر
+
+```bash
+npm ci                                   # تثبيت الاعتماديات
+node --check src/app.js                  # فحص صياغة الواجهة
+npm run build                            # بناء dist
+npx wrangler pages dev dist --port 8790 --ip 127.0.0.1   # API محلي
+npm run dev -- --port 3000 --host 0.0.0.0                # واجهة مع proxy
+npx wrangler d1 migrations apply alawabin-db --local      # D1 محلية
+node scripts/api-smoke.mjs                                # اختبار API
+```
+
+لا تشغّل `wrangler d1 migrations apply --remote` ولا `wrangler pages deploy`
+دون موافقة صريحة من مالكة الأكاديمية.
+
+## الأدوار الستة
+
+| الدور | المصدر |
+|---|---|
+| `student` طالبة | `user_roles` |
+| `guardian` ولي أمر | `user_roles` |
+| `teacher` معلمة | `user_roles` |
+| `admin` إدارة | `user_roles` |
+| `owner` مالكة | `user_roles` + `users.role = 'admin'` كدور أساسي قديم |
+| `sponsor` كافلة | `user_roles` + `users.role = 'guardian'` كدور أساسي قديم |
+
+- `user_roles` هو المصدر الرسمي للأدوار، ويسمح بأكثر من دور للحساب.
+- العمود `users.role` عمود قديم للتوافق فقط، ولا يحتمل إلا الأدوار
+  الخمسة الأساسية. لا تبنِ عليه صلاحية جديدة.
+- المالكة تُعامل كإدارة كاملة في `functions/api/_auth.js`.
+- الكافلة تقرأ كفالاتها فقط، ويُقيَّد كل صف بـ`sponsor_user_id` في الكود.
+
+## قواعد الأمان
+
+1. الحماية على الخادم، وليس بإخفاء الأزرار.
+2. كل قراءة تمر عبر `resolveUserScope` أو شرط ملكية صريح.
+3. كل كتابة على سجل تتحقق من ملكيته (`scopeAllowsStudent`,
+   `scopeAllowsTeacher`, `scopeAllowsCircle`, `scopeAllowsSession`).
+4. السجل غير المسموح يعيد 404 لا 403، حتى لا يُكشف وجوده.
+5. العمليات الحساسة تُسجَّل في `audit_logs` عبر `writeAudit`.
+6. كلمات المرور بـPBKDF2-SHA256 (100000 دورة)، والجلسات هاش SHA-256
+   في كوكي `alawabin_session` (HttpOnly, Secure, SameSite=Lax).
+
+## قواعد التعديل
+
+- لا تبدأ من الصفر، ولا تحذف جدولًا أو ملفًا دون مراجعة الاعتماديات.
+- لا تكرر دالة أو وحدة موجودة. تحقق من `src/app.js` أولًا.
+- لا بيانات وهمية لإظهار نجاح اختبار.
+- لا نظام تأجير أكاديميات أو فواتير إيجار.
+- كل Migration جديد: ملف جديد فقط، ولا يُطبَّق على الإنتاج دون موافقة.
+- بعد كل تغيير: `node --check` + `npm run build` + اختبار API عند اللزوم.
+
+## الاختبار المحلي
+
+- الحسابات المحلية موجودة في D1 المحلية فقط (`scripts/local-test-accounts.mjs`).
+- خادم `wrangler pages dev` يقرأ نفس D1 المحلية فقط إذا شُغّل بدون `--d1`.
+- الملفات المتعددة الجمل تُنفَّذ بـ`--file`.
+- لا تقتل العمليات بـ`pkill -f`؛ استخدم PID من `ss -ltnp`.

@@ -1,4 +1,12 @@
 import { requirePermission } from "./_auth.js";
+import {
+  resolveUserScope,
+  pushIds,
+  scopeAllowsSession,
+  scopeAllowsStudent,
+  scopeAllowsTeacher,
+  scopeAllowsCircle,
+} from "./_scope.js";
 /**
  * الأوَّابين — Sessions API
  *
@@ -331,6 +339,54 @@ async function hasTeacherConflict(
    Session with relations
 ========================================================= */
 
+function sessionScopeSql(scope, params) {
+  if (scope.all) {
+    return "";
+  }
+
+  const parts = [];
+
+  const studentPlaceholders = pushIds(
+    scope.studentIds,
+    params
+  );
+
+  if (studentPlaceholders) {
+    parts.push(
+      `s.student_id IN (${studentPlaceholders})`
+    );
+
+    parts.push(`
+      EXISTS (
+        SELECT 1
+        FROM circle_enrollments ce
+        WHERE ce.circle_id = s.circle_id
+          AND ce.student_id IN (${studentPlaceholders})
+          AND ce.status IN ('pending', 'active', 'paused')
+      )
+    `);
+  }
+
+  const teacherPlaceholders = pushIds(
+    scope.teacherIds,
+    params
+  );
+
+  if (teacherPlaceholders) {
+    parts.push(
+      `s.teacher_id IN (${teacherPlaceholders})`
+    );
+
+    parts.push(
+      `c.teacher_id IN (${teacherPlaceholders})`
+    );
+  }
+
+  return parts.length
+    ? ` AND (${parts.join(" OR ")})`
+    : " AND 1 = 0";
+}
+
 async function getSessionById(
   db,
   sessionId
@@ -482,6 +538,11 @@ export async function onRequestGet(
     );
 
   try {
+    const scope = await resolveUserScope(
+      db,
+      permission.user
+    );
+
     if (sessionId) {
       if (
         !validId(sessionId)
@@ -489,6 +550,37 @@ export async function onRequestGet(
         return errorResponse(
           "INVALID_SESSION_ID"
         );
+      }
+
+      if (!scope.all) {
+        const scopeParams = [
+          Number(sessionId),
+        ];
+
+        const scopeSql = sessionScopeSql(
+          scope,
+          scopeParams
+        );
+
+        const visible = await db
+          .prepare(`
+            SELECT 1
+            FROM sessions s
+            LEFT JOIN circles c
+              ON c.id = s.circle_id
+            WHERE s.id = ?1
+            ${scopeSql}
+            LIMIT 1
+          `)
+          .bind(...scopeParams)
+          .first();
+
+        if (!visible) {
+          return errorResponse(
+            "SESSION_NOT_FOUND",
+            404
+          );
+        }
       }
 
       const session =
@@ -543,6 +635,11 @@ export async function onRequestGet(
     `;
 
     const params = [];
+
+    sql += sessionScopeSql(
+      scope,
+      params
+    );
 
     if (circleId) {
       if (
@@ -854,6 +951,48 @@ export async function onRequestPost(
     );
   }
 
+  /*
+   * Data scope: a non-staff user may only create sessions
+   * for her own teacher record or her own student record.
+   */
+  const teacherAllowed =
+    teacherId === null
+      ? true
+      : await scopeAllowsTeacher(
+          db,
+          permission.user,
+          teacherId
+        );
+
+  const studentAllowed =
+    studentId === null
+      ? true
+      : await scopeAllowsStudent(
+          db,
+          permission.user,
+          studentId
+        );
+
+  const circleAllowed =
+    circleId === null
+      ? true
+      : await scopeAllowsCircle(
+          db,
+          permission.user,
+          circleId
+        );
+
+  if (
+    !teacherAllowed ||
+    !studentAllowed ||
+    !circleAllowed
+  ) {
+    return errorResponse(
+      "FORBIDDEN_SCOPE",
+      404
+    );
+  }
+
   if (
     provider &&
     !meetingUrl
@@ -1094,6 +1233,20 @@ export async function onRequestPatch(
       );
 
     if (!current) {
+      return errorResponse(
+        "SESSION_NOT_FOUND",
+        404
+      );
+    }
+
+    const sessionAllowed =
+      await scopeAllowsSession(
+        db,
+        permission.user,
+        current
+      );
+
+    if (!sessionAllowed) {
       return errorResponse(
         "SESSION_NOT_FOUND",
         404

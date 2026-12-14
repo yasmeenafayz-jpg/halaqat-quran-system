@@ -4,6 +4,12 @@ import {
   recordChallengeEvent,
 } from "./_motivation-achievements.js";
 import { requirePermission } from "./_auth.js";
+import {
+  resolveUserScope,
+  pushIds,
+  scopeAllowsStudent,
+  scopeAllowsSession,
+} from "./_scope.js";
 /**
  * الأوَّابين — Attendance API
  *
@@ -144,6 +150,40 @@ async function getStudent(
     `)
     .bind(studentId)
     .first();
+}
+
+function attendanceScopeSql(scope, params) {
+  if (scope.all) {
+    return "";
+  }
+
+  const parts = [];
+
+  const studentPlaceholders = pushIds(
+    scope.studentIds,
+    params
+  );
+
+  if (studentPlaceholders) {
+    parts.push(
+      `a.student_id IN (${studentPlaceholders})`
+    );
+  }
+
+  const teacherPlaceholders = pushIds(
+    scope.teacherIds,
+    params
+  );
+
+  if (teacherPlaceholders) {
+    parts.push(
+      `s.teacher_id IN (${teacherPlaceholders})`
+    );
+  }
+
+  return parts.length
+    ? ` AND (${parts.join(" OR ")})`
+    : " AND 1 = 0";
 }
 
 async function getAttendance(
@@ -317,6 +357,11 @@ export async function onRequestGet(
     );
 
   try {
+    const scope = await resolveUserScope(
+      db,
+      permission.user
+    );
+
     if (attendanceId) {
       if (
         !validId(attendanceId)
@@ -324,6 +369,37 @@ export async function onRequestGet(
         return errorResponse(
           "INVALID_ATTENDANCE_ID"
         );
+      }
+
+      if (!scope.all) {
+        const scopeParams = [
+          Number(attendanceId),
+        ];
+
+        const scopeSql = attendanceScopeSql(
+          scope,
+          scopeParams
+        );
+
+        const visible = await db
+          .prepare(`
+            SELECT 1
+            FROM attendance a
+            JOIN sessions s
+              ON s.id = a.session_id
+            WHERE a.id = ?1
+            ${scopeSql}
+            LIMIT 1
+          `)
+          .bind(...scopeParams)
+          .first();
+
+        if (!visible) {
+          return errorResponse(
+            "ATTENDANCE_NOT_FOUND",
+            404
+          );
+        }
       }
 
       const row =
@@ -381,6 +457,11 @@ export async function onRequestGet(
     `;
 
     const params = [];
+
+    sql += attendanceScopeSql(
+      scope,
+      params
+    );
 
     if (sessionId) {
       if (
@@ -599,6 +680,31 @@ export async function onRequestPost(
     if (!student) {
       return errorResponse(
         "STUDENT_NOT_FOUND",
+        404
+      );
+    }
+
+    /*
+     * Data scope: the writer must own the session and the student.
+     * Admin / supervisor / owner keep full access.
+     */
+    const sessionAllowed =
+      await scopeAllowsSession(
+        db,
+        permission.user,
+        session
+      );
+
+    const studentAllowed =
+      await scopeAllowsStudent(
+        db,
+        permission.user,
+        studentId
+      );
+
+    if (!sessionAllowed || !studentAllowed) {
+      return errorResponse(
+        "FORBIDDEN_SCOPE",
         404
       );
     }
@@ -862,6 +968,20 @@ export async function onRequestPatch(
         .first();
 
     if (!current) {
+      return errorResponse(
+        "ATTENDANCE_NOT_FOUND",
+        404
+      );
+    }
+
+    const studentAllowed =
+      await scopeAllowsStudent(
+        db,
+        permission.user,
+        current.student_id
+      );
+
+    if (!studentAllowed) {
       return errorResponse(
         "ATTENDANCE_NOT_FOUND",
         404

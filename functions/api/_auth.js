@@ -314,7 +314,20 @@ async function hasPermission(
         ? [user.role]
         : [];
 
-  if (userRoles.includes("admin")) {
+  // The owner has full control, like the admin.
+  if (
+    userRoles.includes("admin") ||
+    userRoles.includes("owner")
+  ) {
+    return true;
+  }
+
+  // A sponsor reads only her own records. The API
+  // filters every row by sponsor_user_id.
+  if (
+    userRoles.includes("sponsor") &&
+    permission === "sponsorships.read"
+  ) {
     return true;
   }
 
