@@ -731,14 +731,14 @@ async function createQuestion(request, env) {
       q.questionType,
       q.difficulty,
       q.questionText,
-      q.optionsJson,
-      q.correctAnswer,
-      q.explanation,
-      q.surahNumber,
-      q.ayahStart,
-      q.ayahEnd,
-      q.levelId,
-      q.academicMaterialLessonId,
+      q.optionsJson ?? null,
+      q.correctAnswer ?? null,
+      q.explanation ?? null,
+      q.surahNumber ?? null,
+      q.ayahStart ?? null,
+      q.ayahEnd ?? null,
+      q.levelId ?? null,
+      q.academicMaterialLessonId ?? null,
       user.id
     )
     .first();

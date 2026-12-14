@@ -60,7 +60,16 @@ const TRACKS = [
     label: "النظام الحر — زوجي",
     description: "جلسة مشتركة بين طالبتين في نفس المستوى.",
   },
+  {
+    value: "azhari",
+    label: "نظام أزهر",
+    description: "مسار أزهري مع المرحلة الدراسية والرسوم والجدول الخاصين به.",
+  },
 ];
+
+const TRACK_LABELS = Object.fromEntries(
+  TRACKS.map((track) => [track.value, track.label])
+);
 
 const TRACK_VALUES = TRACKS.map((track) => track.value);
 
@@ -179,6 +188,9 @@ async function handleStatusLookup(db, url) {
         track_type,
         education_stage,
         is_azhari,
+        requested_package_id,
+        requested_fee,
+        requested_schedule,
         decision_status,
         decision_notes,
         rejection_reason,
@@ -246,10 +258,21 @@ async function handleList(db, user) {
     rows = result?.results || [];
   }
 
+  const stageLabels = Object.fromEntries(
+    EDUCATION_STAGES.map((stage) => [stage.value, stage.label])
+  );
+
+  const data = rows.map((row) => ({
+    ...row,
+    track_label: TRACK_LABELS[row.track_type] || row.track_type || null,
+    stage_label: stageLabels[row.education_stage] || row.education_stage || null,
+    is_azhari: Number(row.is_azhari || 0) === 1,
+  }));
+
   return json({
     success: true,
     scope: staff ? "all" : "own",
-    data: rows,
+    data,
   });
 }
 
@@ -265,10 +288,21 @@ export async function onRequestGet(context) {
   const url = new URL(request.url);
 
   if (url.searchParams.get("meta") === "1") {
+    const packages = await db
+      .prepare(`
+        SELECT id, name, package_type, price, currency,
+               sessions_per_month, duration_minutes, capacity
+        FROM packages
+        WHERE status = 'active'
+        ORDER BY price ASC
+      `)
+      .all();
+
     return json({
       success: true,
       education_stages: EDUCATION_STAGES,
       tracks: TRACKS,
+      packages: packages?.results || [],
     });
   }
 
@@ -314,14 +348,15 @@ export async function onRequestPost(context) {
   const phone = normalizePhone(body.phone);
   const email = clean(body.email).toLowerCase();
 
+  const educationStage = nullable(body.education_stage);
+  const trackType = clean(body.track_type);
+
   const isAzhari =
+    trackType === "azhari" ||
     body.is_azhari === true ||
     body.is_azhari === 1 ||
     body.is_azhari === "1" ||
     body.is_azhari === "yes";
-
-  const educationStage = nullable(body.education_stage);
-  const trackType = clean(body.track_type);
 
   if (fullName.length < 3) {
     return errorResponse("FULL_NAME_REQUIRED");
@@ -345,9 +380,55 @@ export async function onRequestPost(context) {
     }
   }
 
-  if (!isAzhari && trackType === "group" && !educationStage) {
-    // Group track still records the school level when known.
+  if (isAzhari && !educationStage) {
+    return errorResponse("EDUCATION_STAGE_REQUIRED");
   }
+
+  /*
+   * The applicant may pick a package. The fee comes from that
+   * package, so the admin sees the exact amount she chose.
+   */
+  const requestedPackageId = validId(body.requested_package_id)
+    ? Number(body.requested_package_id)
+    : null;
+
+  let requestedPackage = null;
+
+  if (requestedPackageId) {
+    requestedPackage = await db
+      .prepare(`
+        SELECT id, name, price, currency, package_type
+        FROM packages
+        WHERE id = ?1 AND status = 'active'
+        LIMIT 1
+      `)
+      .bind(requestedPackageId)
+      .first();
+
+    if (!requestedPackage) {
+      return errorResponse("INVALID_PACKAGE");
+    }
+  }
+
+  const requestedFee =
+    body.requested_fee !== undefined &&
+    body.requested_fee !== null &&
+    body.requested_fee !== "" &&
+    Number.isFinite(Number(body.requested_fee))
+      ? Number(body.requested_fee)
+      : requestedPackage
+        ? Number(requestedPackage.price)
+        : null;
+
+  const requestedSchedule =
+    nullable(body.requested_schedule) ||
+    [
+      nullable(body.preferred_days),
+      nullable(body.preferred_times),
+    ]
+      .filter(Boolean)
+      .join(" — ") ||
+    null;
 
   const guardianName = clean(
     body.guardian_full_name || body.guardian_name
@@ -432,6 +513,9 @@ export async function onRequestPost(context) {
           preferred_days,
           preferred_times,
           recitation_notes,
+          requested_package_id,
+          requested_fee,
+          requested_schedule,
           decision_status,
           status
         )
@@ -441,7 +525,8 @@ export async function onRequestPost(context) {
           ?11, ?12, ?13, ?14, ?15,
           ?16, ?17, ?18, ?19, ?20,
           ?21, ?22, ?23, ?24, ?25,
-          ?26, ?27, ?28, ?29, 'pending', 'active'
+          ?26, ?27, ?28, ?29, ?30,
+          ?31, ?32, 'pending', 'active'
         )
         RETURNING id, reference_code, full_name, created_at
       `)
@@ -474,7 +559,10 @@ export async function onRequestPost(context) {
         nullable(body.tajweed_level),
         nullable(body.preferred_days),
         nullable(body.preferred_times),
-        nullable(body.notes)
+        nullable(body.notes),
+        requestedPackageId,
+        requestedFee,
+        requestedSchedule
       )
       .first();
 

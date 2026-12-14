@@ -229,6 +229,98 @@ function rows(body) {
   );
 }
 
+/* ---------- New modules: teacher assistant, streak, circle room ---------- */
+{
+  const assistantTeacher = await api("/api/teacher-assistant", cookies.teacher);
+  record(
+    "teacher assistant opens for the teacher",
+    assistantTeacher.status === 200 && Array.isArray(assistantTeacher.body?.circles),
+    `status=${assistantTeacher.status}`
+  );
+
+  const assistantStudent = await api("/api/teacher-assistant", cookies.student);
+  record("teacher assistant blocked for the student", assistantStudent.status === 403, `status=${assistantStudent.status}`);
+
+  const assistantAdmin = await api("/api/teacher-assistant", cookies.admin);
+  record(
+    "teacher assistant has a report for the admin",
+    assistantAdmin.status === 200 && Array.isArray(assistantAdmin.body?.students),
+    `status=${assistantAdmin.status}`
+  );
+
+  const recitation = await api("/api/teacher-assistant?action=recitation&student_id=1", cookies.teacher);
+  record(
+    "recitation reads questions from the bank",
+    recitation.status === 200 && Array.isArray(recitation.body?.questions),
+    `status=${recitation.status} questions=${(recitation.body?.questions || []).length}`
+  );
+
+  const streakStudent = await api("/api/streak", cookies.student);
+  record(
+    "streak opens for the student",
+    streakStudent.status === 200 && streakStudent.body?.student_id === 1 && Array.isArray(streakStudent.body?.activities),
+    `status=${streakStudent.status}`
+  );
+
+  const streakForeign = await api("/api/streak?student_id=2", cookies.student);
+  record("streak blocks another student", streakForeign.status === 403, `status=${streakForeign.status}`);
+
+  const streakGuardian = await api("/api/streak", cookies.guardian);
+  record(
+    "streak opens for the guardian's child",
+    streakGuardian.status === 200 && streakGuardian.body?.student_id === 1,
+    `status=${streakGuardian.status} student=${streakGuardian.body?.student_id}`
+  );
+
+  const streakOwner = await api("/api/streak?student_id=1", cookies.owner);
+  record("streak opens for the owner", streakOwner.status === 200, `status=${streakOwner.status}`);
+
+  const roomTeacher = await api("/api/circle-room?session_id=1", cookies.teacher);
+  record(
+    "circle room opens for the session teacher",
+    roomTeacher.status === 200 && roomTeacher.body?.rights?.can_open === true,
+    `status=${roomTeacher.status}`
+  );
+
+  const roomOtherTeacher = await api("/api/circle-room?session_id=1", `alawabin_session=t2token`);
+  record("circle room is hidden from another teacher", roomOtherTeacher.status === 404, `status=${roomOtherTeacher.status}`);
+
+  const roomSponsor = await api("/api/circle-room?session_id=1", cookies.sponsor);
+  record("circle room is hidden from the sponsor", roomSponsor.status === 404, `status=${roomSponsor.status}`);
+
+  const roomStudent = await api("/api/circle-room?session_id=1", cookies.student);
+  record("circle room opens for the enrolled student", roomStudent.status === 200, `status=${roomStudent.status}`);
+
+  const report = await api("/api/finance?period=month", cookies.admin);
+  record(
+    "finance report returns totals for the admin",
+    report.status === 200 && typeof report.body?.report?.totals?.net === "number",
+    `status=${report.status}`
+  );
+
+  const reportTeacher = await api("/api/finance?period=month", cookies.teacher);
+  record("finance report is blocked for the teacher", reportTeacher.status === 403, `status=${reportTeacher.status}`);
+
+  const csv = await fetch(`${BASE}/api/finance?period=month&format=csv`, {
+    headers: { Cookie: cookies.owner },
+  });
+  const csvText = await csv.text();
+  record(
+    "finance CSV downloads for the owner",
+    csv.status === 200 && (csv.headers.get("content-type") || "").includes("text/csv") && csvText.includes("النوع"),
+    `status=${csv.status}`
+  );
+
+  const meta = await api("/api/admissions?meta=1", null);
+  record(
+    "admission form offers the azhari track and packages",
+    meta.status === 200 &&
+      (meta.body?.tracks || []).some((track) => track.value === "azhari") &&
+      Array.isArray(meta.body?.packages),
+    `status=${meta.status}`
+  );
+}
+
 /* ---------- Public page ---------- */
 {
   const page = await fetch(`${BASE}/`);

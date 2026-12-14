@@ -1552,6 +1552,9 @@ export class App {
       competitions: ["المسابقات", "الألعاب والتحديات والتحفيز"],
       community: ["المجتمع", "قنوات التواصل الداخلية"],
       board: ["السبورة", "التعليم التفاعلي داخل الجلسات"],
+      "circle-room": ["غرفة الحلقة", "الحصة المباشرة والصوت والصورة"],
+      "teacher-assistant": ["مساعد المعلمة", "تحضير الحلقة وتقارير الطالبات"],
+      streak: ["سلسلة الإنجاز", "الورد والكتابة والرفيقة والتسميع"],
       reports: ["التقارير", "الإحصائيات والتحليلات"],
       notifications: ["الإشعارات", "التنبيهات والرسائل"],
       "attendance-excuses": ["الاعتذارات", "مراجعة اعتذارات الغياب والفوترة"],
@@ -1680,6 +1683,21 @@ export class App {
 
       if (page === "board") {
         await this.renderBoardModule(info[0]);
+        return;
+      }
+
+      if (page === "circle-room") {
+        await this.renderCircleRoomModule(info[0]);
+        return;
+      }
+
+      if (page === "teacher-assistant") {
+        await this.renderTeacherAssistantModule(info[0]);
+        return;
+      }
+
+      if (page === "streak") {
+        await this.renderStreakModule(info[0]);
         return;
       }
 
@@ -2425,6 +2443,7 @@ export class App {
         const data = await this.apiGet(`/api/live-board?session_id=${encodeURIComponent(sessionId)}`);
         const board = data?.board || null;
         const text = boardText(board);
+        let items = Array.isArray(board?.state?.items) ? board.state.items : [];
 
         area.innerHTML = `
           <section class="content-card">
@@ -2450,11 +2469,74 @@ export class App {
                     <button class="primary-button" id="board-save" type="button">حفظ السبورة</button>
                     <button class="secondary-button" id="board-clear" type="button">مسح السبورة</button>
                   </div>
+
+                  <div style="margin-top:14px;">
+                    <label>إضافة صورة أو فيديو أو ملف برابط
+                      <input id="board-media-url" type="url" placeholder="https://..." style="width:100%;margin-top:6px;direction:ltr;text-align:left;">
+                    </label>
+                    <button class="secondary-button" id="board-media-add" type="button" style="margin-top:8px;">إضافة إلى السبورة</button>
+                  </div>
+
+                  <div id="board-items" style="margin-top:14px;"></div>
                 `
-                : `<pre style="white-space:pre-wrap;margin-top:14px;">${this.escape(text || "السبورة فارغة.")}</pre>`
+                : `<pre style="white-space:pre-wrap;margin-top:14px;">${this.escape(text || "السبورة فارغة.")}</pre>
+                   <div id="board-items" style="margin-top:14px;"></div>`
             }
           </section>
         `;
+
+        const renderItems = () => {
+          const box = area.querySelector("#board-items");
+          if (!box) return;
+
+          box.innerHTML = items.length
+            ? items.map((item, index) => {
+                const url = this.escape(item.url);
+                const type = item.type || "link";
+
+                if (type === "image") {
+                  return `<figure style="margin:0 0 12px;"><img src="${url}" alt="صورة السبورة" style="max-width:100%;border-radius:12px;">${canManage ? `<button class="secondary-button" type="button" data-board-remove="${index}" style="margin-top:6px;">حذف</button>` : ""}</figure>`;
+                }
+
+                if (type === "video") {
+                  return `<figure style="margin:0 0 12px;"><video src="${url}" controls style="max-width:100%;border-radius:12px;"></video>${canManage ? `<button class="secondary-button" type="button" data-board-remove="${index}" style="margin-top:6px;">حذف</button>` : ""}</figure>`;
+                }
+
+                if (type === "document") {
+                  return `<div class="dash-row" style="margin-bottom:8px;"><a href="${url}" target="_blank" rel="noopener" style="direction:ltr;text-align:left;">${url}</a>${canManage ? `<button class="secondary-button" type="button" data-board-remove="${index}">حذف</button>` : ""}</div>`;
+                }
+
+                return `<div class="dash-row" style="margin-bottom:8px;"><a href="${url}" target="_blank" rel="noopener" style="direction:ltr;text-align:left;">${url}</a>${canManage ? `<button class="secondary-button" type="button" data-board-remove="${index}">حذف</button>` : ""}</div>`;
+              }).join("")
+            : `<p class="muted">لا توجد صور أو ملفات على السبورة.</p>`;
+
+          box.querySelectorAll("[data-board-remove]").forEach((button) => {
+            button.addEventListener("click", () => {
+              items.splice(Number(button.dataset.boardRemove), 1);
+              renderItems();
+            });
+          });
+        };
+
+        renderItems();
+
+        area.querySelector("#board-media-add")?.addEventListener("click", () => {
+          const input = area.querySelector("#board-media-url");
+          const url = (input?.value || "").trim();
+          if (!url) return;
+
+          const type = /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(url)
+            ? "image"
+            : /\.(mp4|webm|ogg|mov)(\?|$)/i.test(url)
+              ? "video"
+              : /\.pdf(\?|$)/i.test(url)
+                ? "document"
+                : "link";
+
+          items.push({ type, url });
+          if (input) input.value = "";
+          renderItems();
+        });
 
         if (canManage) {
           const feedback = (ok, textValue) => {
@@ -2476,7 +2558,7 @@ export class App {
             try {
               await putBoard({
                 session_id: Number(sessionId),
-                state: { text: value }
+                state: { text: value, items }
               });
               feedback(true, "تم حفظ السبورة.");
             } catch (error) {
@@ -2557,6 +2639,582 @@ export class App {
       "click",
       () => this.renderBoardModule(title)
     );
+  }
+
+  async renderTeacherAssistantModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet(
+        this._assistantCircle
+          ? `/api/teacher-assistant?circle_id=${encodeURIComponent(this._assistantCircle)}`
+          : "/api/teacher-assistant"
+      );
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل مساعد المعلمة</h3><p>${this.escape(
+        error?.message || ""
+      )}</p></div>`;
+      return;
+    }
+
+    const circles = Array.isArray(data?.circles) ? data.circles : [];
+
+    if (!circles.length) {
+      content.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">✦</div>
+          <h3>لا توجد حلقات مسندة إليك</h3>
+          <p>تظهر الحلقة هنا بعد إسنادها من الإدارة.</p>
+        </div>`;
+      return;
+    }
+
+    const circle = data.circle || circles[0];
+    const students = Array.isArray(data.students) ? data.students : [];
+    const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    const reviewPlan = Array.isArray(data.review_plan) ? data.review_plan : [];
+    const summary = data.summary || {};
+
+    const num = (value) => (value === null || value === undefined ? "—" : String(value));
+
+    content.innerHTML = `
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow">مساعد المعلمة</span>
+          <h3>${this.escape(title)}</h3>
+          <p>جدول الحلقة، توزيع المراجعة، السردات، والقوة والضعف والانضباط.</p>
+        </div>
+        <button class="secondary-button" id="assistant-refresh" type="button">تحديث</button>
+      </div>
+
+      <section class="content-card">
+        <label style="display:block;">
+          <span>الحلقة</span>
+          <select id="assistant-circle" style="width:100%;margin-top:8px;">
+            ${circles.map((row) => `
+              <option value="${this.escape(String(row.id))}" ${Number(row.id) === Number(circle.id) ? "selected" : ""}>
+                ${this.escape(row.name)} — ${this.escape(row.circle_type === "group" ? "جماعية" : "فردية")}
+              </option>`).join("")}
+          </select>
+        </label>
+      </section>
+
+      <div class="reports-grid" style="margin-top:16px;">
+        <article class="report-card"><div class="report-card-icon">👩‍🎓</div><div class="report-card-body"><span class="report-card-label">الطالبات</span><strong class="report-card-value">${students.length}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">📋</div><div class="report-card-body"><span class="report-card-label">متوسط الانضباط</span><strong class="report-card-value">${num(summary.average_discipline)}%</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">📝</div><div class="report-card-body"><span class="report-card-label">متوسط الاختبارات</span><strong class="report-card-value">${num(summary.average_tests)}%</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">🕌</div><div class="report-card-body"><span class="report-card-label">إجمالي السردات</span><strong class="report-card-value">${this.escape(String(summary.total_recitations || 0))}</strong></div></article>
+      </div>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">الجدول</span><h3>أقرب جلسات الحلقة</h3></div></div>
+        ${sessions.length
+          ? `<div class="dash-list">${sessions.map((row) => `
+              <div class="dash-row">
+                <div><strong>${this.escape(row.session_date)}</strong><small>${this.escape(row.start_time)} – ${this.escape(row.end_time)}</small></div>
+                <span class="status-pill">${this.escape(row.status)}</span>
+              </div>`).join("")}</div>`
+          : `<div class="empty-state"><h3>لا توجد جلسات قادمة</h3><p>أضيفي الجلسة من مركز الجدول.</p></div>`}
+      </section>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">المراجعة</span><h3>توزيع أوارد المراجعة</h3></div></div>
+        ${reviewPlan.length
+          ? `<div class="dash-list">${reviewPlan.map((day) => `
+              <div class="dash-row" style="align-items:flex-start;">
+                <div>
+                  <strong>${this.escape(day.date)}</strong>
+                  <small>${day.rows.map((row) => `${this.escape(row.student_name || "—")}: ${this.escape(row.surah_name || row.title || "ورد")} (${this.escape(row.status || "pending")})`).join(" · ")}</small>
+                </div>
+                <span class="status-pill">${day.rows.length}</span>
+              </div>`).join("")}</div>`
+          : `<div class="empty-state"><h3>لا توجد أوارد حديثة</h3><p>تُضاف من وحدة الورد عند حفظ الورد الأسبوعي.</p></div>`}
+      </section>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">التقرير</span><h3>قوة كل طالبة وضعفها وانضباطها</h3></div></div>
+        ${students.length
+          ? `<div style="overflow-x:auto;"><table class="data-table" style="width:100%;">
+              <thead><tr><th>الطالبة</th><th>السردات</th><th>الحفظ</th><th>المراجعة</th><th>الاختبارات</th><th>الجودة</th><th>الانضباط</th><th>القوة</th><th>الضعف</th><th>تسميع</th></tr></thead>
+              <tbody>${students.map((student) => `
+                <tr>
+                  <td>${this.escape(student.full_name)}</td>
+                  <td>${student.recitations_count}</td>
+                  <td>${student.memorization_count}</td>
+                  <td>${student.review_count}</td>
+                  <td>${num(student.test_average)}%</td>
+                  <td>${num(student.quality)}%</td>
+                  <td>${num(student.discipline)}%</td>
+                  <td>${this.escape(student.strengths.map((item) => `${item.label} ${item.value}%`).join("، ") || "—")}</td>
+                  <td>${this.escape(student.weaknesses.map((item) => `${item.label} ${item.value}%`).join("، ") || "—")}</td>
+                  <td><button class="secondary-button" type="button" data-recitation="${student.id}">من البنك</button></td>
+                </tr>`).join(" ")}</tbody>
+            </table></div>`
+          : `<div class="empty-state"><h3>لا توجد طالبات في هذه الحلقة</h3></div>`}
+      </section>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">التسميع</span><h3>أسئلة من بنك الأسئلة</h3></div></div>
+        <div id="assistant-recitation"><p class="muted">اختاري «من البنك» بجانب الطالبة لعرض أسئلة التسميع.</p></div>
+      </section>
+    `;
+
+    content.querySelector("#assistant-circle")?.addEventListener("change", async (event) => {
+      this._assistantCircle = event.target.value;
+      content.innerHTML = `<div class="loading-state"><div class="loading-spinner"></div><h3>جاري تحميل الحلقة...</h3></div>`;
+      await this.renderTeacherAssistantModule(title);
+    });
+
+    content.querySelector("#assistant-refresh")?.addEventListener("click", () =>
+      this.renderTeacherAssistantModule(title)
+    );
+
+    content.querySelectorAll("[data-recitation]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const studentId = button.dataset.recitation;
+        const area = content.querySelector("#assistant-recitation");
+        if (!area) return;
+
+        area.innerHTML = `<div class="loading-state"><div class="loading-spinner"></div><h3>جاري اختيار الأسئلة...</h3></div>`;
+
+        try {
+          const result = await this.apiGet(
+            `/api/teacher-assistant?action=recitation&student_id=${encodeURIComponent(studentId)}&limit=5`
+          );
+
+          const questions = Array.isArray(result?.questions) ? result.questions : [];
+
+          area.innerHTML = questions.length
+            ? `<div class="dash-list">${questions.map((question, index) => `
+                <div class="dash-row" style="align-items:flex-start;">
+                  <div><strong>${index + 1}. ${this.escape(question.question_text)}</strong><small>${this.escape(question.question_type)} · ${this.escape(question.difficulty || "")}${question.surah_number ? ` · سورة ${question.surah_number}` : ""}</small></div>
+                </div>`).join("")}</div>`
+            : `<div class="empty-state"><h3>لا توجد أسئلة تسميع في البنك</h3><p>أضيفي أسئلة من نوع شفهي أو حفظ في بنك الأسئلة.</p></div>`;
+        } catch (error) {
+          area.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الأسئلة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+        }
+      });
+    });
+  }
+
+  async renderCircleRoomModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let sessions = [];
+
+    try {
+      const data = await this.apiGet("/api/sessions?limit=50");
+      sessions = Array.isArray(data?.data) ? data.data : [];
+    } catch {
+      sessions = [];
+    }
+
+    if (!sessions.length) {
+      content.innerHTML = `<div class="empty-state"><h3>لا توجد جلسات</h3><p>أضيفي جلسة من مركز الجدول أولًا.</p></div>`;
+      return;
+    }
+
+    const selected = Number(content.dataset.roomSession || sessions[0].id);
+
+    content.innerHTML = `
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow">فصل الحلقة</span>
+          <h3>${this.escape(title)}</h3>
+          <p>المعلمة تفتح الحلقة، والطالبات يدخلن بحسابهن. الصوت والصورة عبر Jitsi المجاني.</p>
+        </div>
+        <button class="secondary-button" id="room-refresh" type="button">تحديث</button>
+      </div>
+
+      <section class="content-card">
+        <label style="display:block;">
+          <span>الجلسة</span>
+          <select id="room-session" style="width:100%;margin-top:8px;">
+            ${sessions.map((row) => `<option value="${this.escape(String(row.id))}" ${Number(row.id) === selected ? "selected" : ""}>#${row.id} — ${this.escape(row.circle_name || row.session_type || "جلسة")} — ${this.escape(row.session_date || "")}</option>`).join("")}
+          </select>
+        </label>
+      </section>
+
+      <div id="room-area"><div class="loading-state"><div class="loading-spinner"></div><h3>جاري تحميل الغرفة...</h3></div></div>
+    `;
+
+    const area = content.querySelector("#room-area");
+
+    const bindRoom = (data) => {
+      const room = data?.room;
+      const rights = data?.rights || {};
+      const students = Array.isArray(data?.students) ? data.students : [];
+      const attendance = Array.isArray(data?.attendance) ? data.attendance : [];
+      const roomOpen = room && ["open", "ready"].includes(room.status);
+
+      area.innerHTML = `
+        <section class="content-card" style="margin-top:16px;">
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow">الحصة</span>
+              <h3>${this.escape(data?.session?.circle_name || "الحلقة")} — ${this.escape(data?.session?.session_date || "")}</h3>
+              <small>${this.escape(data?.session?.start_time || "")} – ${this.escape(data?.session?.end_time || "")}</small>
+            </div>
+            <span class="status-pill">${this.escape(room ? room.status : "مغلقة")}</span>
+          </div>
+
+          <div class="section-actions" style="margin-top:12px;">
+            ${rights.can_open ? `<button class="primary-button" id="room-open" type="button" ${roomOpen ? "disabled" : ""}>افتح الحلقة</button>` : ""}
+            ${roomOpen ? `<button class="secondary-button" id="room-join" type="button">دخول الحلقة (صوت وصورة)</button>` : ""}
+            ${rights.can_open ? `<button class="secondary-button danger" id="room-close" type="button">إنهاء الحلقة</button>` : ""}
+          </div>
+
+          ${!roomOpen && !rights.can_open ? `<p class="muted" style="margin-top:10px;">لم تفتح المعلمة الحلقة بعد.</p>` : ""}
+
+          <div id="jitsi-wrap" style="margin-top:14px;">
+            <div id="jitsi-container" style="width:100%;min-height:420px;background:#0b1f1a;border-radius:16px;"></div>
+          </div>
+        </section>
+
+        <section class="content-card" style="margin-top:16px;">
+          <div class="section-heading"><div><span class="eyebrow">الحضور</span><h3>حضور اليوم ${rights.can_edit_attendance ? "— يمكن للمعلمة التعديل" : ""}</h3></div></div>
+          ${students.length
+            ? `<div class="dash-list">${students.map((student) => {
+                const row = attendance.find((item) => Number(item.student_id) === Number(student.student_id));
+                const status = row?.status || "لم يُسجل";
+                return `<div class="dash-row">
+                  <div><strong>${this.escape(student.full_name)}</strong><small>${this.escape(status)}${row?.late_minutes ? ` · تأخر ${row.late_minutes} دقيقة` : ""}</small></div>
+                  ${rights.can_edit_attendance ? `<select data-attendance="${student.student_id}" style="width:auto;">
+                    ${["present", "late", "absent", "excused"].map((value) => `<option value="${value}" ${row?.status === value ? "selected" : ""}>${({ present: "حاضرة", late: "متأخرة", absent: "غائبة", excused: "بعذر" })[value]}</option>`).join("")}
+                  </select>` : ""}
+                </div>`;
+              }).join("")}</div>`
+            : `<div class="empty-state"><h3>لا توجد طالبات في الحلقة</h3></div>`}
+        </section>
+
+        <section class="content-card" style="margin-top:16px;">
+          <div class="section-heading"><div><span class="eyebrow">السبورة</span><h3>سبورة الحصة</h3></div><button class="secondary-button" id="room-board-load" type="button">تحميل السبورة</button></div>
+          <textarea id="room-board-text" rows="5" style="width:100%;margin-top:10px;" placeholder="اكتبي ملاحظات الدرس هنا"></textarea>
+          <div class="section-actions" style="margin-top:10px;">
+            <button class="secondary-button" id="room-board-media" type="button">إضافة صورة/فيديو/ملف من رابط</button>
+            ${rights.can_open ? `<button class="primary-button" id="room-board-save" type="button">حفظ السبورة</button>` : ""}
+          </div>
+          <div id="room-media-list" style="margin-top:12px;"></div>
+        </section>
+      `;
+
+      let mediaItems = [];
+      let boardId = null;
+      let jitsiLoaded = false;
+
+      const renderMedia = () => {
+        const list = area.querySelector("#room-media-list");
+        if (!list) return;
+
+        list.innerHTML = mediaItems.length
+          ? mediaItems.map((item) => `
+              <div class="dash-row" style="margin-bottom:8px;">
+                <div>
+                  <strong>${this.escape(item.type)}</strong>
+                  <small style="direction:ltr;text-align:left;">${this.escape(item.url)}</small>
+                </div>
+                <button class="secondary-button" type="button" data-remove-media="${item.url}">حذف</button>
+              </div>`).join("")
+          : `<p class="muted">لا توجد صور أو ملفات مضافة.</p>`;
+
+        list.querySelectorAll("[data-remove-media]").forEach((button) => {
+          button.addEventListener("click", () => {
+            mediaItems = mediaItems.filter((item) => item.url !== button.dataset.removeMedia);
+            renderMedia();
+          });
+        });
+      };
+
+      const detectType = (url) => {
+        if (/\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(url)) return "image";
+        if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(url)) return "video";
+        if (/\.(pdf)(\?|$)/i.test(url)) return "document";
+        return "link";
+      };
+
+      area.querySelector("#room-board-load")?.addEventListener("click", async () => {
+        try {
+          const data = await this.apiGet(`/api/live-board?session_id=${encodeURIComponent(selected)}`);
+          boardId = data?.board?.id || null;
+          area.querySelector("#room-board-text").value = data?.board?.state?.text || "";
+          mediaItems = Array.isArray(data?.board?.state?.items) ? data.board.state.items : [];
+          renderMedia();
+        } catch (error) {
+          area.querySelector("#room-board-text").value = "";
+          renderMedia();
+        }
+      });
+
+      area.querySelector("#room-board-media")?.addEventListener("click", () => {
+        const url = window.prompt("رابط الصورة أو الفيديو أو الملف:");
+        if (!url) return;
+        mediaItems.push({ type: detectType(url), url });
+        renderMedia();
+      });
+
+      area.querySelector("#room-board-save")?.addEventListener("click", async () => {
+        try {
+          await fetch("/api/live-board", {
+            method: "PUT",
+            credentials: "include",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session_id: Number(selected),
+              state: {
+                text: area.querySelector("#room-board-text")?.value || "",
+                items: mediaItems,
+              },
+            }),
+          }).then(async (response) => {
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result?.message || result?.error || "تعذر الحفظ");
+            return result;
+          });
+
+          window.alert("تم حفظ السبورة.");
+        } catch (error) {
+          window.alert(error?.message || "تعذر حفظ السبورة.");
+        }
+      });
+
+      area.querySelector("#room-open")?.addEventListener("click", async () => {
+        try {
+          const result = await this.apiPost("/api/circle-room", { action: "open", session_id: Number(selected) });
+          bindRoom(result);
+        } catch (error) {
+          window.alert(error?.message || "تعذر فتح الحلقة.");
+        }
+      });
+
+      area.querySelector("#room-close")?.addEventListener("click", async () => {
+        if (!confirm("إنهاء الحلقة الآن؟")) return;
+        try {
+          const result = await this.apiPost("/api/circle-room", { action: "close", session_id: Number(selected) });
+          bindRoom(result);
+        } catch (error) {
+          window.alert(error?.message || "تعذر إنهاء الحلقة.");
+        }
+      });
+
+      area.querySelector("#room-join")?.addEventListener("click", async () => {
+        try {
+          const result = await this.apiPost("/api/circle-room", { action: "join", session_id: Number(selected) });
+          bindRoom(result);
+          startJitsi(result?.jitsi);
+        } catch (error) {
+          window.alert(error?.message || "تعذر دخول الحلقة.");
+        }
+      });
+
+      const startJitsi = (jitsi) => {
+        if (jitsiLoaded || !jitsi?.domain || !jitsi?.room_name) return;
+        jitsiLoaded = true;
+
+        const container = area.querySelector("#jitsi-container");
+        if (!container) return;
+
+        const script = document.createElement("script");
+        script.src = `https://${jitsi.domain}/external_api.js`;
+        script.async = true;
+        script.onload = () => {
+          const api = new window.JitsiMeetExternalAPI(jitsi.domain, {
+            roomName: jitsi.room_name,
+            parentNode: container,
+            width: "100%",
+            height: 480,
+            userInfo: { displayName: jitsi.display_name || "" },
+            configOverwrite: { startWithAudioMuted: true, startWithVideoMuted: true },
+            interfaceConfigOverwrite: { SHOW_JITSI_WATERMARK: false },
+          });
+          api.addEventListener("videoConferenceLeft", () => api.dispose());
+        };
+        script.onerror = () => {
+          container.innerHTML = `<p class="muted" style="padding:16px;">تعذر تحميل Jitsi. تحققي من الشبكة ثم أعدي المحاولة.</p>`;
+        };
+        document.head.appendChild(script);
+      };
+
+      area.querySelectorAll("[data-attendance]").forEach((select) => {
+        select.addEventListener("change", async () => {
+          try {
+            const result = await this.apiPost("/api/circle-room", {
+              action: "attendance",
+              session_id: Number(selected),
+              student_id: Number(select.dataset.attendance),
+              status: select.value,
+            });
+            bindRoom(result);
+          } catch (error) {
+            window.alert(error?.message || "تعذر تعديل الحضور.");
+          }
+        });
+      });
+
+      renderMedia();
+
+      if (roomOpen && rights.is_student) {
+        startJitsi(data?.jitsi);
+      }
+    };
+
+    const load = async (sessionId) => {
+      area.innerHTML = `<div class="loading-state"><div class="loading-spinner"></div><h3>جاري تحميل الغرفة...</h3></div>`;
+
+      try {
+        const data = await this.apiGet(`/api/circle-room?session_id=${encodeURIComponent(sessionId)}`);
+        content.dataset.roomSession = String(sessionId);
+        bindRoom(data);
+      } catch (error) {
+        area.innerHTML = `<div class="empty-state"><h3>الغرفة غير متاحة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    content.querySelector("#room-session")?.addEventListener("change", (event) => load(event.target.value));
+    content.querySelector("#room-refresh")?.addEventListener("click", () => load(selected));
+
+    await load(selected);
+  }
+
+  async renderStreakModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/streak");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل السلسلة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    if (!data?.student_id) {
+      const students = Array.isArray(data?.students) ? data.students : [];
+
+      content.innerHTML = `
+        <div class="section-heading">
+          <div><span class="eyebrow">الإنجاز</span><h3>${this.escape(title)}</h3><p>اختاري الطالبة لعرض سلسلتها.</p></div>
+        </div>
+        <section class="content-card">
+          <div class="dash-list">
+            ${students.map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name)}</strong><button class="secondary-button" type="button" data-streak-student="${row.id}">عرض</button></div>`).join("" ) || `<p class="muted">لا توجد طالبات في نطاق حسابك.</p>`}
+          </div>
+        </section>`;
+
+      content.querySelectorAll("[data-streak-student]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          content.innerHTML = `<div class="loading-state"><div class="loading-spinner"></div><h3>جاري التحميل...</h3></div>`;
+          await this.renderStreakModuleDetail(title, button.dataset.streakStudent);
+        });
+      });
+      return;
+    }
+
+    return this.renderStreakModuleDetail(title, data.student_id, data);
+  }
+
+  async renderStreakModuleDetail(title, studentId, preloaded = null) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data = preloaded;
+
+    if (!data) {
+      try {
+        data = await this.apiGet(`/api/streak?student_id=${encodeURIComponent(studentId)}`);
+      } catch (error) {
+        content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل السلسلة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+        return;
+      }
+    }
+
+    const activities = Array.isArray(data?.activities) ? data.activities : [];
+    const badges = Array.isArray(data?.badges) ? data.badges : [];
+    const days = Array.isArray(data?.days) ? data.days : [];
+    const weak = Array.isArray(data?.weak_areas) ? data.weak_areas : [];
+    const achievements = Array.isArray(data?.achievements) ? data.achievements : [];
+    const streak = data?.streak || {};
+
+    content.innerHTML = `
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow">سلسلة الإنجاز</span>
+          <h3>${this.escape(title)} — ${this.escape(data?.student?.full_name || "")}</h3>
+          <p>الورد القرآني والكتابة اليومية والرفيقة والتسميع. تنكسر السلسلة إذا فات اليوم.</p>
+        </div>
+        <button class="secondary-button" id="streak-refresh" type="button">تحديث</button>
+      </div>
+
+      <div class="reports-grid">
+        <article class="report-card"><div class="report-card-icon">🔥</div><div class="report-card-body"><span class="report-card-label">السلسلة الحالية</span><strong class="report-card-value">${this.escape(String(streak.current || 0))} يوم</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">🏆</div><div class="report-card-body"><span class="report-card-label">أطول سلسلة</span><strong class="report-card-value">${this.escape(String(streak.longest || 0))} يوم</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">⭐</div><div class="report-card-body"><span class="report-card-label">نقاط اليوم</span><strong class="report-card-value">${this.escape(String(data?.points_today || 0))}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">📚</div><div class="report-card-body"><span class="report-card-label">إجمالي النقاط</span><strong class="report-card-value">${this.escape(String(data?.points_total || 0))}</strong></div></article>
+      </div>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">اليوم</span><h3>مهام اليوم</h3></div></div>
+        <div class="dash-list">
+          ${activities.map((item) => `
+            <div class="dash-row">
+              <div><strong>${item.done ? "✓" : "○"} ${this.escape(item.label)}</strong><small>${item.done ? "تم اليوم" : "لم يُسجل بعد"} · ${item.points} نقطة</small></div>
+              ${!item.done && (item.type === "writing" || item.type === "recitation")
+                ? `<button class="secondary-button" type="button" data-streak-log="${item.type}">تسجيل</button>`
+                : item.done ? '<span class="status-pill gold">مكتمل</span>' : '<span class="status-pill">بانتظار السجل</span>'}
+            </div>`).join("")}
+        </div>
+      </section>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">٣٠ يومًا</span><h3>خريطة الالتزام</h3></div></div>
+        <div style="display:grid;grid-template-columns:repeat(10,1fr);gap:6px;">
+          ${days.map((day) => `<span title="${this.escape(day.date)}" style="height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;background:${day.complete ? "#0e4a3a;color:#fff" : day.activities.length ? "#d9e7df" : "#eee"};">${day.activities.length ? "•" : ""}</span>`).join("")}
+        </div>
+      </section>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">الشارات</span><h3>مراحل السلسلة</h3></div></div>
+        ${badges.length
+          ? `<div class="dash-list">${badges.map((badge) => `<div class="dash-row"><div><strong>${this.escape(badge.icon || "🏅")} ${this.escape(badge.title)}</strong><small>${this.escape(badge.description || "")} · ${this.escape(String(badge.awarded_at || ""))}</small></div></div>`).join("")}</div>`
+          : `<div class="empty-state"><h3>لا توجد شارات بعد</h3><p>أكملي ٣ أيام متتالية لتحصلي على أول شارة.</p></div>`}
+        ${data?.next_badge ? `<p class="muted" style="margin-top:10px;">الشارة القادمة: ${this.escape(data.next_badge.icon || "")} ${this.escape(data.next_badge.title)} بعد ${this.escape(String(data.next_badge.threshold_days))} يوم.</p>` : ""}
+      </section>
+
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">التقرير</span><h3>سجل الإنجازات وأوجه القصور</h3></div></div>
+        ${weak.length
+          ? `<div class="dash-list">${weak.map((area) => `<div class="dash-row"><div><strong>${this.escape(area.label)}</strong><small>الحالي ${this.escape(String(area.value))}% · المستهدف ${this.escape(String(area.target))}%</small></div><span class="status-pill" style="color:#b3261e;">يحتاج تحسين</span></div>`).join("")}</div>`
+          : `<div class="empty-state"><h3>لا أوجه قصور مسجلة</h3><p>كل المؤشرات في المستوى المستهدف أو لا توجد بيانات كافية.</p></div>`}
+        ${achievements.length
+          ? `<div class="dash-list" style="margin-top:12px;">${achievements.map((item) => `<div class="dash-row"><div><strong>${this.escape(item.icon || "🏅")} ${this.escape(item.name)}</strong><small>${this.escape(item.description || "")} · ${this.escape(String(item.awarded_at || ""))}</small></div></div>`).join("")}</div>`
+          : `<p class="muted" style="margin-top:10px;">لا توجد إنجازات محفوظة بعد.</p>`}
+      </section>
+    `;
+
+    content.querySelector("#streak-refresh")?.addEventListener("click", () =>
+      this.renderStreakModuleDetail(title, studentId)
+    );
+
+    content.querySelectorAll("[data-streak-log]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await this.apiPost("/api/streak", {
+            action: "log",
+            student_id: Number(studentId),
+            activity_type: button.dataset.streakLog,
+          });
+          await this.renderStreakModuleDetail(title, studentId);
+        } catch (error) {
+          window.alert(error?.message || "تعذر تسجيل النشاط.");
+          button.disabled = false;
+        }
+      });
+    });
   }
 
   async renderQuranModule(title) {
@@ -4537,6 +5195,19 @@ export class App {
     const payments = data?.recent_payments || [];
     const today = new Date().toISOString().slice(0, 10);
 
+    const period = this._financePeriod || "month";
+    const periodDate = this._financeDate || "";
+    const csvUrl = `/api/finance?period=${encodeURIComponent(period)}${
+      periodDate ? `&date=${encodeURIComponent(periodDate)}` : ""
+    }&format=csv`;
+    const report = await this.apiGet(
+      `/api/finance?period=${encodeURIComponent(period)}${
+        periodDate ? `&date=${encodeURIComponent(periodDate)}` : ""
+      }`
+    )
+      .then((result) => result?.report || null)
+      .catch(() => null);
+
     const money = (value) =>
       new Intl.NumberFormat("ar-EG", {
         minimumFractionDigits: 2,
@@ -4565,6 +5236,49 @@ export class App {
           )
           .join("")}
       </div>
+
+      <section class="content-card" style="margin-top:18px;">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">تقرير تفصيلي</span>
+            <h3>الإيراد والمصروف حسب الفترة</h3>
+            <small>${this.escape(report?.range?.start || "")} — ${this.escape(report?.range?.end || "")}</small>
+          </div>
+          <a class="secondary-button" href="${this.escape(csvUrl)}" download>تصدير CSV</a>
+        </div>
+
+        <div class="section-actions" style="margin-top:12px;">
+          <select id="finance-period">
+            <option value="day" ${period === "day" ? "selected" : ""}>يومي</option>
+            <option value="month" ${period === "month" ? "selected" : ""}>شهري</option>
+            <option value="year" ${period === "year" ? "selected" : ""}>سنوي</option>
+          </select>
+          <input id="finance-date" type="date" value="${this.escape(periodDate || today)}">
+          <button class="primary-button" id="finance-apply" type="button">عرض</button>
+        </div>
+
+        ${
+          report
+            ? `
+            <div class="reports-grid" style="margin-top:14px;">
+              <article class="report-card"><div class="report-card-icon">📥</div><div class="report-card-body"><span class="report-card-label">إجمالي الإيراد</span><strong class="report-card-value">${this.escape(money(report.totals.income))} ج.م</strong></div></article>
+              <article class="report-card"><div class="report-card-icon">📤</div><div class="report-card-body"><span class="report-card-label">إجمالي المصروف</span><strong class="report-card-value">${this.escape(money(report.totals.expenses))} ج.م</strong></div></article>
+              <article class="report-card"><div class="report-card-icon">📊</div><div class="report-card-body"><span class="report-card-label">الصافي</span><strong class="report-card-value">${this.escape(money(report.totals.net))} ج.م</strong></div></article>
+            </div>
+
+            <h4 style="margin-top:16px;">مدفوعات كل طالبة</h4>
+            ${report.by_student.length
+              ? `<div class="dash-list">${report.by_student.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.student_name)}</strong><small>${row.payments_count} دفعة</small></div><span class="status-pill">${this.escape(money(row.total))} ج.م</span></div>`).join("")}</div>`
+              : `<p class="muted">لا توجد مدفوعات في هذه الفترة.</p>`}
+
+            <h4 style="margin-top:16px;">إيراد مقابل مصروف (حسب اليوم)</h4>
+            ${report.by_day.length
+              ? `<div style="overflow-x:auto;"><table class="data-table" style="width:100%;"><thead><tr><th>اليوم</th><th>الإيراد</th><th>المصروف</th><th>الصافي</th></tr></thead><tbody>${report.by_day.map((row) => `<tr><td>${this.escape(row.day)}</td><td>${this.escape(money(row.income))}</td><td>${this.escape(money(row.expense))}</td><td>${this.escape(money(row.income - row.expense))}</td></tr>`).join("")}</tbody></table></div>`
+              : `<p class="muted">لا حركة مالية في هذه الفترة.</p>`}
+          `
+            : `<div class="empty-state"><h3>تعذر تحميل التقرير</h3></div>`
+        }
+      </section>
 
       <section class="content-card" style="margin-top:18px;">
         <div class="section-heading">
@@ -4652,6 +5366,12 @@ export class App {
           : `<div class="empty-state"><h3>لا توجد مدفوعات بعد</h3></div>`}
       </section>
     `;
+
+    content.querySelector("#finance-apply")?.addEventListener("click", () => {
+      this._financePeriod = content.querySelector("#finance-period")?.value || "month";
+      this._financeDate = content.querySelector("#finance-date")?.value || "";
+      this.renderFinanceModule();
+    });
 
     const form = content.querySelector("#expense-form");
     const message = content.querySelector("#expense-message");
@@ -11825,6 +12545,7 @@ export class App {
         <div class="card">
           <form id="smart-test-form">
             <h3>إنشاء اختبار ذكي</h3>
+            <p class="muted">الأسئلة تُسحب من بنك الأسئلة حسب المادة والسورة ومدى تقدم الطالبة.</p>
             <p>
               سيتم اختيار الأسئلة تلقائيًا وفق مادة الاختبار وتقدم الطالب.
             </p>
@@ -15146,6 +15867,9 @@ export class App {
       ["competitions", "المسابقات", "الألعاب والتحديات", true],
       ["community", "المجتمع", "الرفقاء والتواصل", true],
       ["board", "السبورة", "التعليم التفاعلي", true],
+      ["circle-room", "غرفة الحلقة", "الحصة المباشرة", true],
+      ["teacher-assistant", "مساعد المعلمة", "تحضير وتقارير", staff || this.hasRole("teacher")],
+      ["streak", "سلسلة الإنجاز", "الورد والتسميع", true],
       ["payments", "المالية", "المدفوعات والاشتراكات", true],
       ["finance", "الإيرادات والمصروفات", "الملخص المالي والمصروفات", staff],
       ["audit", "سجل العمليات", "العمليات الإدارية الحساسة", staff],
@@ -15369,8 +16093,27 @@ export class App {
                     <small>جلسة مشتركة بين طالبتين</small>
                   </span>
                 </label>
+                <label class="aw-track-option">
+                  <input type="radio" name="track_type" value="azhari">
+                  <span>
+                    <strong>نظام أزهر</strong>
+                    <small>مرحلة دراسية ورسوم وجدول خاص به</small>
+                  </span>
+                </label>
               </div>
             </fieldset>
+
+            <div id="admission-package-wrap" style="margin-top:16px;">
+              <label>الباقة والرسوم
+                <select name="requested_package_id" id="admission-package">
+                  <option value="">تحددها الإدارة بعد المقابلة</option>
+                </select>
+              </label>
+
+              <p id="admission-fee" class="aw-notice" hidden></p>
+
+              <input type="hidden" name="requested_fee" id="admission-fee-value">
+            </div>
           </section>
 
           <section class="aw-step" data-step="3">
@@ -15495,6 +16238,72 @@ export class App {
       stageSelect?.appendChild(option);
     }
 
+    const packages = Array.isArray(meta?.packages) ? meta.packages : [];
+    const packageSelect = form.querySelector("#admission-package");
+    const feeBox = form.querySelector("#admission-fee");
+    const feeValue = form.querySelector("#admission-fee-value");
+
+    const trackPackageType = (track) => {
+      if (track === "group" || track === "azhari") return "group";
+      if (track === "individual" || track === "pair") return "individual";
+      return null;
+    };
+
+    const refreshPackages = () => {
+      const track = form.querySelector("[name=track_type]:checked")?.value || "";
+      const type = trackPackageType(track);
+      const visible = packages.filter(
+        (item) => !type || item.package_type === type
+      );
+
+      if (!packageSelect) return;
+
+      packageSelect.innerHTML = `
+        <option value="">تحددها الإدارة بعد المقابلة</option>
+        ${visible
+          .map(
+            (item) => `
+          <option value="${this.escape(String(item.id))}" data-price="${this.escape(
+            String(item.price)
+          )}">
+            ${this.escape(item.name)} — ${this.escape(String(item.price))} ${this.escape(
+              item.currency || "ج.م"
+            )} (${this.escape(String(item.sessions_per_month || 0))} حصة/شهر)
+          </option>`
+          )
+          .join("")}
+      `;
+
+      if (feeBox) feeBox.hidden = true;
+      if (feeValue) feeValue.value = "";
+    };
+
+    packageSelect?.addEventListener("change", () => {
+      const selected = packageSelect.selectedOptions[0];
+      const price = selected?.dataset?.price || "";
+
+      if (!price) {
+        if (feeBox) feeBox.hidden = true;
+        if (feeValue) feeValue.value = "";
+        return;
+      }
+
+      if (feeBox) {
+        feeBox.hidden = false;
+        feeBox.textContent = `الرسوم المختارة: ${price} ج.م شهريًا. المرحلة: ${
+          stageSelect?.selectedOptions[0]?.textContent || "تحدد لاحقًا"
+        }.`;
+      }
+
+      if (feeValue) feeValue.value = price;
+    });
+
+    form.querySelectorAll("[name=track_type]").forEach((radio) => {
+      radio.addEventListener("change", refreshPackages);
+    });
+
+    refreshPackages();
+
     let step = 1;
 
     const stepEls = Array.from(form.querySelectorAll(".aw-step"));
@@ -15552,9 +16361,27 @@ export class App {
       .forEach((radio) => {
         radio.addEventListener("change", () => {
           const wrap = form.querySelector("#admission-stage-wrap");
+          const azhariTrack = form.querySelector("[name=track_type][value=azhari]");
+
+          if (azhariTrack?.checked) return;
+
           wrap.hidden = radio.value !== "yes" || !radio.checked;
         });
       });
+
+    form.querySelectorAll("[name=track_type]").forEach((radio) => {
+      radio.addEventListener("change", () => {
+        const isAzhariTrack = form.querySelector("[name=track_type]:checked")?.value === "azhari";
+        const wrap = form.querySelector("#admission-stage-wrap");
+
+        if (!isAzhariTrack) return;
+
+        const yes = form.querySelector("[name=is_azhari][value=yes]");
+        if (yes) yes.checked = true;
+
+        if (wrap) wrap.hidden = false;
+      });
+    });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -15569,11 +16396,26 @@ export class App {
         payload[key] = String(value).trim();
       }
 
-      payload.is_azhari = payload.is_azhari === "yes";
+      const azhariTrack = payload.track_type === "azhari";
 
-      if (!payload.is_azhari) {
+      payload.is_azhari = azhariTrack || payload.is_azhari === "yes";
+
+      if (!azhariTrack && !payload.is_azhari) {
         payload.education_stage = payload.education_stage || null;
       }
+
+      if (!payload.requested_package_id) {
+        delete payload.requested_package_id;
+      }
+
+      if (!payload.requested_fee) {
+        delete payload.requested_fee;
+      }
+
+      payload.requested_schedule =
+        [payload.preferred_days, payload.preferred_times]
+          .filter(Boolean)
+          .join(" — ") || null;
 
       if (!form.querySelector("#admission-consent").checked) {
         messageBox.innerHTML =
@@ -15716,7 +16558,7 @@ export class App {
             <h3>${this.escape(row.full_name)}</h3>
             <p>رقم الطلب: <strong>${this.escape(row.reference_code)}</strong></p>
             <p>المسار: ${this.escape(
-              { group: "حلقة جماعية", individual: "نظام حر — فردي", pair: "نظام حر — زوجي" }[row.track_type] || row.track_type || "—"
+              { group: "حلقة جماعية", individual: "نظام حر — فردي", pair: "نظام حر — زوجي", azhari: "نظام أزهر" }[row.track_type] || row.track_type || "—"
             )}</p>
             ${row.education_stage ? `<p>المرحلة: ${this.escape(
               this.stageLabel(row.education_stage)
@@ -16224,13 +17066,15 @@ export class App {
                 <small>${this.escape(row.reference_code || "")} · ${this.escape(row.phone || "")}</small>
                 <div class="admission-tags">
                   <span class="status-pill">${this.escape(statusLabels[row.decision_status] || row.decision_status)}</span>
-                  <span class="status-pill">${this.escape({ group: "جماعي", individual: "فردي", pair: "زوجي" }[row.track_type] || "—")}</span>
+                  <span class="status-pill">${this.escape(row.track_label || { group: "جماعي", individual: "فردي", pair: "زوجي", azhari: "نظام أزهر" }[row.track_type] || "—")}</span>
                   ${row.is_azhari ? '<span class="status-pill gold">أزهرية</span>' : ""}
                   ${row.education_stage ? `<span class="status-pill">${this.escape(
-                    this.stageLabel(row.education_stage)
+                    row.stage_label || this.stageLabel(row.education_stage)
                   )}</span>` : ""}
+                  ${row.requested_fee !== null && row.requested_fee !== undefined ? `<span class="status-pill gold">الرسوم: ${this.escape(String(row.requested_fee))} ج.م</span>` : ""}
                 </div>
                 <small>ولي الأمر: ${this.escape(row.guardian_full_name || "—")} · ${this.escape(row.guardian_phone || "—")}</small>
+                <small>الجدول المطلوب: ${this.escape(row.requested_schedule || [row.preferred_days, row.preferred_times].filter(Boolean).join(" — ") || "—")}</small>
               </div>
               <div class="admission-row-actions">
                 ${row.status === "converted" ? '<span class="status-pill gold">تم التحويل</span>' : `

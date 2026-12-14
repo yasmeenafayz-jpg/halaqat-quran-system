@@ -24,7 +24,10 @@ src/styles/public.css  هوية الصفحات العامة واللوحات
 functions/api/*.js     Cloudflare Functions (كل ملف = واجهة API)
 functions/api/_auth.js المصادقة والصلاحيات والتدقيق
 functions/api/_scope.js نطاق البيانات حسب الدور
-migrations/*.sql       مخطط D1 (55 ملفًا حتى الآن)
+functions/api/teacher-assistant.js مساعد المعلمة
+functions/api/circle-room.js       فصل الحلقة (Jitsi + حضور تلقائي)
+functions/api/streak.js            السلسلة والشارات وأوجه القصور
+migrations/*.sql       مخطط D1 (56 ملفًا حتى الآن؛ 056 غير مطبقة على الإنتاج)
 scripts/api-smoke.mjs  اختبار API محلي
 docs/                  القرارات والحالة وتعليمات النشر
 ```
