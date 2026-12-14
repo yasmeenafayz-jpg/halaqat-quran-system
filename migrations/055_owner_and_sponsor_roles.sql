@@ -105,4 +105,6 @@ VALUES
 INSERT OR IGNORE INTO role_permissions (role, permission, enabled)
 VALUES
   ('sponsor', 'sponsorships.read', 1),
-  ('sponsor', 'reports.read', 1);
+  ('sponsor', 'reports.read', 1),
+  ('sponsor', 'notifications.read', 1),
+  ('sponsor', 'notifications.write', 1);

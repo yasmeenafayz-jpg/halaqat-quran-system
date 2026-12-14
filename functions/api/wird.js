@@ -65,6 +65,59 @@ export async function onRequestGet({ request, env }) {
     params.push(circleId);
   }
 
+  /*
+   * Read isolation for the weekly wird:
+   * admin/supervisor/owner -> every circle
+   * teacher                -> her circles
+   * student                -> her enrolled circles
+   * guardian               -> her children's circles
+   * sponsor                -> the circles of the students she sponsors
+   * any other role         -> nothing
+   */
+  const roles = Array.isArray(u.roles) && u.roles.length ? u.roles : [u.role];
+  const isManager =
+    roles.includes("admin") ||
+    roles.includes("supervisor") ||
+    roles.includes("owner");
+
+  if (!isManager) {
+    if (roles.includes("teacher")) {
+      wirdSql += ` AND circle_id IN (
+        SELECT id FROM circles WHERE teacher_id = ?
+      )`;
+      params.push(u.teacher_id);
+    } else if (roles.includes("student")) {
+      wirdSql += ` AND circle_id IN (
+        SELECT circle_id FROM circle_enrollments
+        WHERE student_id = ? AND status = 'active'
+      )`;
+      params.push(u.student_id);
+    } else if (roles.includes("guardian")) {
+      wirdSql += ` AND circle_id IN (
+        SELECT ce.circle_id
+        FROM circle_enrollments ce
+        INNER JOIN student_guardians sg ON sg.student_id = ce.student_id
+        INNER JOIN guardians g ON g.id = sg.guardian_id
+        WHERE g.user_id = ?
+      )`;
+      params.push(u.id);
+    } else if (roles.includes("sponsor")) {
+      wirdSql += ` AND circle_id IN (
+        SELECT ce.circle_id
+        FROM circle_enrollments ce
+        WHERE ce.student_id IN (
+          SELECT target_student_id
+          FROM sponsorships
+          WHERE sponsor_user_id = ?
+            AND target_student_id IS NOT NULL
+        )
+      )`;
+      params.push(u.id);
+    } else {
+      wirdSql += ` AND 1=0`;
+    }
+  }
+
   wirdSql += `
     ORDER BY week_start_date DESC
     LIMIT 20

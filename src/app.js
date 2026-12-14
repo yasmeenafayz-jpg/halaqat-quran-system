@@ -1678,6 +1678,11 @@ export class App {
         return;
       }
 
+      if (page === "board") {
+        await this.renderBoardModule(info[0]);
+        return;
+      }
+
       if (page === "quran") {
         await this.renderQuranModule(info[0]);
         return;
@@ -2328,6 +2333,230 @@ export class App {
         </div>
       `;
     }
+  }
+
+  async renderBoardModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    content.innerHTML = `
+      <div class="section-heading">
+        <div>
+          <span class="eyebrow">الجلسات المباشرة</span>
+          <h3>${this.escape(title)}</h3>
+          <p>اختاري الجلسة لعرض سبورتها وحفظ ملاحظات الدرس.</p>
+        </div>
+        <button class="secondary-button" id="board-refresh" type="button">
+          تحديث
+        </button>
+      </div>
+
+      <section class="content-card">
+        <label style="display:block;">
+          <span>الجلسة</span>
+          <select id="board-session" style="width:100%;margin-top:8px;">
+            <option value="">جاري تحميل الجلسات...</option>
+          </select>
+        </label>
+      </section>
+
+      <div id="board-area"></div>
+    `;
+
+    const select = content.querySelector("#board-session");
+    const area = content.querySelector("#board-area");
+    const canManage = this.isStaff() || this.hasRole("teacher");
+
+    const putBoard = async (body) => {
+      const response = await fetch("/api/live-board", {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body)
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data?.message || data?.error || `HTTP ${response.status}`);
+      }
+
+      return data;
+    };
+
+    const boardText = (board) => {
+      const state = board?.state || {};
+
+      if (typeof state.text === "string" && state.text.trim()) {
+        return state.text;
+      }
+
+      if (Array.isArray(state.lines)) {
+        return state.lines.join("\n");
+      }
+
+      const keys = Object.keys(state);
+      return keys.length ? JSON.stringify(state, null, 2) : "";
+    };
+
+    const loadBoard = async (sessionId) => {
+      if (!sessionId) {
+        area.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">✦</div>
+            <h3>اختاري جلسة</h3>
+            <p>تظهر السبورة بعد اختيار جلسة من القائمة.</p>
+          </div>
+        `;
+        return;
+      }
+
+      area.innerHTML = `
+        <div class="loading-state">
+          <div class="loading-spinner"></div>
+          <h3>جاري تحميل السبورة...</h3>
+        </div>
+      `;
+
+      try {
+        const data = await this.apiGet(`/api/live-board?session_id=${encodeURIComponent(sessionId)}`);
+        const board = data?.board || null;
+        const text = boardText(board);
+
+        area.innerHTML = `
+          <section class="content-card">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">سبورة الجلسة</span>
+                <h3>الجلسة #${this.escape(String(sessionId))}</h3>
+              </div>
+              <span class="status-pill">
+                ${this.escape(board?.status || "غير منشأة")}
+              </span>
+            </div>
+
+            ${
+              canManage
+                ? `
+                  <label style="display:block;margin-top:14px;">
+                    <span>محتوى السبورة</span>
+                    <textarea id="board-text" rows="8" style="width:100%;margin-top:8px;" placeholder="اكتبي ملاحظات الدرس هنا">${this.escape(text)}</textarea>
+                  </label>
+
+                  <div class="section-actions" style="margin-top:12px;">
+                    <button class="primary-button" id="board-save" type="button">حفظ السبورة</button>
+                    <button class="secondary-button" id="board-clear" type="button">مسح السبورة</button>
+                  </div>
+                `
+                : `<pre style="white-space:pre-wrap;margin-top:14px;">${this.escape(text || "السبورة فارغة.")}</pre>`
+            }
+          </section>
+        `;
+
+        if (canManage) {
+          const feedback = (ok, textValue) => {
+            let note = area.querySelector(".board-feedback");
+
+            if (!note) {
+              note = document.createElement("p");
+              note.className = "board-feedback muted";
+              area.querySelector(".content-card")?.append(note);
+            }
+
+            note.textContent = textValue;
+            note.style.color = ok ? "" : "#b3261e";
+          };
+
+          area.querySelector("#board-save")?.addEventListener("click", async () => {
+            const value = area.querySelector("#board-text")?.value || "";
+
+            try {
+              await putBoard({
+                session_id: Number(sessionId),
+                state: { text: value }
+              });
+              feedback(true, "تم حفظ السبورة.");
+            } catch (error) {
+              feedback(false, error?.message || "تعذر حفظ السبورة.");
+            }
+          });
+
+          area.querySelector("#board-clear")?.addEventListener("click", async () => {
+            try {
+              await putBoard({
+                session_id: Number(sessionId),
+                action: "clear"
+              });
+              const box = area.querySelector("#board-text");
+              if (box) box.value = "";
+              feedback(true, "تم مسح السبورة.");
+            } catch (error) {
+              feedback(false, error?.message || "تعذر مسح السبورة.");
+            }
+          });
+        }
+      } catch (error) {
+        const status = String(error?.message || "");
+
+        area.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">✦</div>
+            <h3>السبورة غير متاحة لهذه الجلسة</h3>
+            <p>
+              ${
+                status.includes("LIVE_ROOM_NOT_FOUND") || status.includes("404")
+                  ? "لا توجد غرفة مباشرة لهذه الجلسة بعد. تُنشأ الغرفة والسبورة عند بدء الجلسة المباشرة."
+                  : this.escape(status || "حدث خطأ غير متوقع")
+              }
+            </p>
+          </div>
+        `;
+      }
+    };
+
+    try {
+      const data = await this.apiGet("/api/sessions?limit=50");
+      const rows = Array.isArray(data?.data) ? data.data : [];
+
+      select.innerHTML = `
+        <option value="">اختاري الجلسة</option>
+        ${rows.map((row) => `
+          <option value="${this.escape(String(row.id))}">
+            ${this.escape(
+              `#${row.id} — ${row.circle_name || row.session_type || "جلسة"} — ${row.session_date || ""}`
+            )}
+          </option>
+        `).join("")}
+      `;
+
+      if (!rows.length) {
+        area.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">✦</div>
+            <h3>لا توجد جلسات</h3>
+            <p>ستظهر الجلسات هنا بعد إضافتها من مركز الجدول.</p>
+          </div>
+        `;
+      }
+    } catch (error) {
+      select.innerHTML = `<option value="">تعذر تحميل الجلسات</option>`;
+      area.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">!</div>
+          <h3>تعذر تحميل الجلسات</h3>
+          <p>${this.escape(error?.message || "حدث خطأ غير متوقع")}</p>
+        </div>
+      `;
+    }
+
+    select.addEventListener("change", () => loadBoard(select.value));
+    content.querySelector("#board-refresh")?.addEventListener(
+      "click",
+      () => this.renderBoardModule(title)
+    );
   }
 
   async renderQuranModule(title) {
@@ -12757,7 +12986,7 @@ export class App {
               <input
                 type="text"
                 class="question-option-input"
-                value="${escapeHtml(option)}"
+                value="${this.escape(option)}"
                 placeholder="اكتبي نص الخيار ${index + 1}"
                 autocomplete="off"
               />

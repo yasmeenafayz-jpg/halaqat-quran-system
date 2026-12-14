@@ -38,7 +38,9 @@ npm run build                            # بناء dist
 npx wrangler pages dev dist --port 8790 --ip 127.0.0.1   # API محلي
 npm run dev -- --port 3000 --host 0.0.0.0                # واجهة مع proxy
 npx wrangler d1 migrations apply alawabin-db --local      # D1 محلية
-node scripts/api-smoke.mjs                                # اختبار API
+node scripts/api-smoke.mjs                                # اختبار API الأساسي
+node scripts/api-modules-smoke.mjs                        # اختبار الوحدات التسع
+./scripts/backup-d1.sh                                    # نسخة احتياطية (بموافقة فقط)
 ```
 
 لا تشغّل `wrangler d1 migrations apply --remote` ولا `wrangler pages deploy`

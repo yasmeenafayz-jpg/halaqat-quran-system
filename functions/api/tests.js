@@ -251,8 +251,8 @@ async function getTests(request, env) {
   const query = `
     SELECT
       t.*,
-      s.name AS student_name,
-      te.name AS teacher_name
+      s.full_name AS student_name,
+      te.full_name AS teacher_name
     FROM tests t
     LEFT JOIN students s
       ON s.id = t.student_id

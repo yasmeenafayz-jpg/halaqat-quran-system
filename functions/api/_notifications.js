@@ -273,6 +273,22 @@ export async function listNotifications(
       .all();
 
     rows = result?.results || [];
+  } else if (roles.includes("sponsor")) {
+    // A sponsor reads only the notifications addressed to her.
+    const result = await db
+      .prepare(`
+        SELECT *
+        FROM notifications
+        WHERE channel = 'in_app'
+          AND user_id = ?
+          ${unreadOnly ? "AND read_at IS NULL" : ""}
+        ORDER BY created_at DESC
+        LIMIT ?
+      `)
+      .bind(user.id, safeLimit)
+      .all();
+
+    rows = result?.results || [];
   } else if (roles.includes("student")) {
     const result = await db
       .prepare(`
@@ -370,6 +386,7 @@ export async function notificationUnreadCount(
   }
 
   if (
+    roles.includes("sponsor") ||
     roles.includes("student") ||
     !roles.length
   ) {
@@ -518,6 +535,7 @@ export async function markAllNotificationsRead(
   }
 
   if (
+    roles.includes("sponsor") ||
     roles.includes("student") ||
     !roles.length
   ) {

@@ -43,9 +43,86 @@ export async function onRequestGet({ request, env }) {
     sql += ` AND bp.status='active'`;
   }
 
-  if (u.role === "student") {
-    sql += ` AND (bp.student_id=? OR bp.buddy_student_id=?)`;
-    params.push(u.student_id, u.student_id);
+  /*
+   * Read isolation:
+   * admin/supervisor/owner -> every pair
+   * student                -> her own pairs
+   * teacher                -> pairs of the students in her circles
+   * guardian               -> pairs of her linked children
+   * sponsor                -> pairs of the students she sponsors
+   * any other role         -> nothing
+   */
+  const roles = Array.isArray(u.roles) && u.roles.length ? u.roles : [u.role];
+  const isManager =
+    roles.includes("admin") ||
+    roles.includes("supervisor") ||
+    roles.includes("owner");
+
+  if (!isManager) {
+    if (roles.includes("student")) {
+      sql += ` AND (bp.student_id=? OR bp.buddy_student_id=?)`;
+      params.push(u.student_id, u.student_id);
+    } else if (roles.includes("teacher")) {
+      sql += `
+        AND (
+          bp.student_id IN (
+            SELECT ce.student_id
+            FROM circle_enrollments ce
+            INNER JOIN circles c ON c.id = ce.circle_id
+            WHERE c.teacher_id = ?
+              AND ce.status = 'active'
+              AND c.status IN ('active', 'full')
+          )
+          OR bp.buddy_student_id IN (
+            SELECT ce.student_id
+            FROM circle_enrollments ce
+            INNER JOIN circles c ON c.id = ce.circle_id
+            WHERE c.teacher_id = ?
+              AND ce.status = 'active'
+              AND c.status IN ('active', 'full')
+          )
+        )
+      `;
+      params.push(u.teacher_id, u.teacher_id);
+    } else if (roles.includes("guardian")) {
+      sql += `
+        AND (
+          bp.student_id IN (
+            SELECT sg.student_id
+            FROM student_guardians sg
+            INNER JOIN guardians g ON g.id = sg.guardian_id
+            WHERE g.user_id = ?
+          )
+          OR bp.buddy_student_id IN (
+            SELECT sg.student_id
+            FROM student_guardians sg
+            INNER JOIN guardians g ON g.id = sg.guardian_id
+            WHERE g.user_id = ?
+          )
+        )
+      `;
+      params.push(u.id, u.id);
+    } else if (roles.includes("sponsor")) {
+      sql += `
+        AND (
+          bp.student_id IN (
+            SELECT sp.target_student_id
+            FROM sponsorships sp
+            WHERE sp.sponsor_user_id = ?
+              AND sp.target_student_id IS NOT NULL
+          )
+          OR bp.buddy_student_id IN (
+            SELECT sp.target_student_id
+            FROM sponsorships sp
+            WHERE sp.sponsor_user_id = ?
+              AND sp.target_student_id IS NOT NULL
+          )
+        )
+      `;
+      params.push(u.id, u.id);
+    } else {
+      sql += ` AND 1=0`;
+    }
   }
 
   sql += ` ORDER BY bp.start_date DESC, bp.id DESC`;
