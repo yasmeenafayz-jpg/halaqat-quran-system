@@ -25,6 +25,8 @@ import {
   resolveUserScope,
 } from "./_scope.js";
 
+import { chargeIndividualSession } from "./_billing.js";
+
 const STATUSES = ["present", "absent", "late", "excused"];
 
 function errorResponse(code, status = 400) {
@@ -403,6 +405,12 @@ export async function onRequestPost({ request, env }) {
       `)
       .bind(sessionId)
       .run();
+
+    await chargeIndividualSession(
+      db,
+      sessionId,
+      auth.user.id
+    ).catch(() => null);
 
     const fresh = await getSession(db, sessionId);
 

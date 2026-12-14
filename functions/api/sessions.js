@@ -1,4 +1,5 @@
 import { requirePermission } from "./_auth.js";
+import { chargeIndividualSession } from "./_billing.js";
 import {
   resolveUserScope,
   pushIds,
@@ -1565,12 +1566,28 @@ export async function onRequestPatch(
         sessionId
       );
 
+    /*
+     * An individual lesson is charged by the minute once it is
+     * completed. The wallet charge runs once per session and keeps
+     * a full movement record.
+     */
+    let charging = null;
+
+    if (status === "completed") {
+      charging = await chargeIndividualSession(
+        db,
+        sessionId,
+        permission?.user?.id ?? null
+      ).catch(() => null);
+    }
+
     return json({
       success: true,
       message:
         "SESSION_UPDATED_SUCCESSFULLY",
       data:
         result || updated,
+      charging,
     });
   } catch (e) {
     console.error(

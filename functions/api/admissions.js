@@ -23,6 +23,8 @@ import {
 } from "./_auth.js";
 
 import { hashPassword } from "./_password.js";
+
+import { settingNumber, moveWallet } from "./_billing.js";
 import { hasGlobalScope } from "./_scope.js";
 
 const EDUCATION_STAGES = [
@@ -516,6 +518,11 @@ export async function onRequestPost(context) {
           requested_package_id,
           requested_fee,
           requested_schedule,
+          age,
+          memorized_juz,
+          memorized_surahs_count,
+          reviewed_juz,
+          referral_code,
           decision_status,
           status
         )
@@ -526,7 +533,8 @@ export async function onRequestPost(context) {
           ?16, ?17, ?18, ?19, ?20,
           ?21, ?22, ?23, ?24, ?25,
           ?26, ?27, ?28, ?29, ?30,
-          ?31, ?32, 'pending', 'active'
+          ?31, ?32, ?33, ?34, ?35,
+          ?36, ?37, 'pending', 'active'
         )
         RETURNING id, reference_code, full_name, created_at
       `)
@@ -562,7 +570,22 @@ export async function onRequestPost(context) {
         nullable(body.notes),
         requestedPackageId,
         requestedFee,
-        requestedSchedule
+        requestedSchedule,
+        Number.isFinite(Number(body.age)) && Number(body.age) > 0
+          ? Number(body.age)
+          : null,
+        Number.isFinite(Number(body.memorized_juz)) && Number(body.memorized_juz) >= 0
+          ? Number(body.memorized_juz)
+          : null,
+        Number.isFinite(Number(body.memorized_surahs_count)) && Number(body.memorized_surahs_count) >= 0
+          ? Number(body.memorized_surahs_count)
+          : null,
+        Number.isFinite(Number(body.reviewed_juz)) && Number(body.reviewed_juz) >= 0
+          ? Number(body.reviewed_juz)
+          : null,
+        nullable(body.referral_code)
+          ? String(body.referral_code).trim().toUpperCase().slice(0, 40)
+          : null
       )
       .first();
 
@@ -584,6 +607,53 @@ export async function onRequestPost(context) {
       )
       .run();
 
+    /*
+     * A referral code gives the new student a discount on the
+     * prepaid amount and a reward to the code owner. Both amounts
+     * come from the system settings.
+     */
+    const referralCode = nullable(body.referral_code)
+      ? String(body.referral_code).trim().toUpperCase().slice(0, 40)
+      : null;
+
+    if (referralCode) {
+      const ownerCode = await db
+        .prepare(`SELECT * FROM referral_codes WHERE code = ?1 LIMIT 1`)
+        .bind(referralCode)
+        .first();
+
+      if (ownerCode) {
+        const discount = await settingNumber(db, "referral.new_discount_amount", 0);
+        const reward = await settingNumber(db, "referral.owner_reward_amount", 0);
+
+        await db
+          .prepare(`
+            INSERT INTO referrals
+              (referral_code, application_id, new_discount, owner_reward,
+               owner_reward_type, status)
+            VALUES (?1, ?2, ?3, ?4, 'credit', 'pending')
+          `)
+          .bind(referralCode, created.id, discount, reward)
+          .run();
+      }
+    }
+
+    if (trackType === "individual") {
+      await db
+        .prepare(`
+          INSERT INTO admission_application_events
+            (application_id, event_type, new_status, notes, actor_user_id)
+          VALUES (?1, 'trial_required', 'pending', ?2, ?3)
+        `)
+        .bind(
+          created.id,
+          "المسار الفردي يحتاج حلقة تجريبية لتحديد المستوى.",
+          user?.id ?? null
+        )
+        .run()
+        .catch(() => null);
+    }
+
     return json(
       {
         success: true,
@@ -592,6 +662,11 @@ export async function onRequestPost(context) {
         data: {
           id: created.id,
           reference_code: created.reference_code,
+          trial_required: trackType === "individual",
+          referral_code: referralCode,
+          referral_discount: referralCode
+            ? await settingNumber(db, "referral.new_discount_amount", 0)
+            : 0,
         },
       },
       201
@@ -1004,6 +1079,69 @@ export async function onRequestPatch(context) {
   if (body.action === "convert" || decision === "accepted") {
     try {
       const result = await convertApplication(db, application, user);
+
+      /*
+       * Settle the referral of this application: mark it accepted,
+       * link the new student and pay the owner reward as credit.
+       */
+      if (application.referral_code) {
+        const referral = await db
+          .prepare(`
+            SELECT * FROM referrals
+            WHERE application_id = ?1 AND status = 'pending'
+            LIMIT 1
+          `)
+          .bind(id)
+          .first();
+
+        if (referral) {
+          await db
+            .prepare(`
+              UPDATE referrals
+              SET status = 'accepted', new_student_id = ?2,
+                  settled_at = CURRENT_TIMESTAMP
+              WHERE id = ?1
+            `)
+            .bind(referral.id, result.student_id || null)
+            .run();
+
+          const reward = Number(referral.owner_reward || 0);
+
+          if (reward > 0) {
+            const owner = await db
+              .prepare(`SELECT * FROM referral_codes WHERE code = ?1 LIMIT 1`)
+              .bind(referral.referral_code)
+              .first();
+
+            let ownerStudentId = owner?.owner_student_id || null;
+
+            if (!ownerStudentId && owner?.owner_user_id) {
+              const guarded = await db
+                .prepare(`
+                  SELECT sg.student_id FROM student_guardians sg
+                  WHERE sg.guardian_user_id = ?1
+                  LIMIT 1
+                `)
+                .bind(owner.owner_user_id)
+                .first()
+                .catch(() => null);
+
+              ownerStudentId = guarded?.student_id || null;
+            }
+
+            if (ownerStudentId) {
+              await moveWallet(db, {
+                studentId: ownerStudentId,
+                type: "credit",
+                amount: reward,
+                reason: `مكافأة إحالة ${referral.referral_code}`,
+                reference: `referral:${referral.id}`,
+                createdBy: user.id,
+              }).catch(() => null);
+            }
+          }
+        }
+      }
 
       await db
         .prepare(`

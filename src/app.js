@@ -1555,6 +1555,14 @@ export class App {
       "circle-room": ["غرفة الحلقة", "الحصة المباشرة والصوت والصورة"],
       "teacher-assistant": ["مساعد المعلمة", "تحضير الحلقة وتقارير الطالبات"],
       streak: ["سلسلة الإنجاز", "الورد والكتابة والرفيقة والتسميع"],
+      wallet: ["المحفظة والرسوم", "الاشتراك المقدم والأرصدة والأسعار"],
+      referrals: ["الإحالات", "الأكواد والخصومات والمكافآت"],
+      certificates: ["الشهادات", "شهادات الإتمام والتحقق"],
+      "student-report": ["تقرير طالبة", "ملف واحد شامل مع تصدير PDF"],
+      "teacher-report": ["تقرير المعلمات", "الالتزام والأداء والمستحقات"],
+      "admin-insights": ["لوحة الإدارة", "أرقام اليوم وما يحتاج تصرفًا"],
+      "buddy-recitation": ["التسميع مع الرفيقة", "تم أو لم يتم واعتماد المعلمة"],
+      "weekly-recitation": ["السرد الأسبوعي", "سرد المحفوظ موزعًا على الأيام"],
       reports: ["التقارير", "الإحصائيات والتحليلات"],
       notifications: ["الإشعارات", "التنبيهات والرسائل"],
       "attendance-excuses": ["الاعتذارات", "مراجعة اعتذارات الغياب والفوترة"],
@@ -1698,6 +1706,46 @@ export class App {
 
       if (page === "streak") {
         await this.renderStreakModule(info[0]);
+        return;
+      }
+
+      if (page === "wallet") {
+        await this.renderWalletModule(info[0]);
+        return;
+      }
+
+      if (page === "referrals") {
+        await this.renderReferralsModule(info[0]);
+        return;
+      }
+
+      if (page === "certificates") {
+        await this.renderCertificatesModule(info[0]);
+        return;
+      }
+
+      if (page === "student-report") {
+        await this.renderStudentReportModule(info[0]);
+        return;
+      }
+
+      if (page === "teacher-report") {
+        await this.renderTeacherReportModule(info[0]);
+        return;
+      }
+
+      if (page === "admin-insights") {
+        await this.renderAdminInsightsModule(info[0]);
+        return;
+      }
+
+      if (page === "buddy-recitation") {
+        await this.renderBuddyRecitationModule(info[0]);
+        return;
+      }
+
+      if (page === "weekly-recitation") {
+        await this.renderWeeklyRecitationModule(info[0]);
         return;
       }
 
@@ -3213,6 +3261,712 @@ export class App {
           window.alert(error?.message || "تعذر تسجيل النشاط.");
           button.disabled = false;
         }
+      });
+    });
+  }
+
+  /* =======================================================
+     Round 3: wallet, referrals, certificates, reports,
+     daily buddy recitation and weekly recitation
+  ======================================================= */
+
+  r3PrintStyle() {
+    return `<style>@media print{.app-sidebar,.main-navigation,.module-hero,.no-print,header,footer{display:none !important}body,.app-main,#app-content{padding:0 !important;margin:0 !important;background:#fff !important}.content-card{box-shadow:none !important;border:1px solid #ddd}.r3-print-title{display:block !important}}</style>`;
+  }
+
+  r3StudentOptions(students) {
+    return (students || [])
+      .map((row) => `<option value="${row.id}">${this.escape(row.full_name || row.id)}</option>`)
+      .join("");
+  }
+
+  async renderWalletModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/wallet");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل المحفظة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    const staff = this.isStaff();
+    const pricing = data?.pricing || {};
+    const isList = Array.isArray(data?.students) && !data?.wallet;
+
+    if (isList) {
+      const wallets = new Map((data.wallets || []).map((row) => [row.student_id, row]));
+      const threshold = Number(data.low_balance_threshold || 0);
+
+      content.innerHTML = `
+        <div class="section-heading">
+          <div><span class="eyebrow">الرسوم</span><h3>${this.escape(title)}</h3><p>الاشتراك المقدم يُحوَّل رصيدًا، والحصة الفردية تُخصم بالوقت بعد انتهائها.</p></div>
+        </div>
+
+        ${staff ? `
+        <section class="content-card" id="wallet-pricing">
+          <div class="section-heading"><div><span class="eyebrow">إعدادات</span><h3>الأسعار</h3><p>لا يوجد سعر ثابت في الكود. كل الأسعار من هنا.</p></div></div>
+          <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
+            <label>سعر الاشتراك المقدم<input id="price-subscription" type="number" min="0" step="0.01" value="${Number(pricing.subscription_amount || 0)}"></label>
+            <label>سعر ساعة الفردي<input id="price-hour" type="number" min="0" step="0.01" value="${Number(pricing.individual_hour || 0)}"></label>
+            <label>حد التنبيه للرصيد المنخفض<input id="price-threshold" type="number" min="0" step="0.01" value="${Number(pricing.low_balance_threshold || 0)}"></label>
+          </div>
+          <h4 style="margin-top:16px;">سعر مختلف لكل معلمة</h4>
+          <div class="dash-list" id="teacher-rates">
+            ${(pricing.teachers || []).map((teacher) => {
+              const rate = (pricing.teacher_rates || []).find((row) => Number(row.teacher_id) === Number(teacher.id));
+              return `<div class="dash-row"><strong>${this.escape(teacher.full_name)}</strong><div style="display:flex;gap:8px;align-items:center;"><input data-rate-teacher="${teacher.id}" type="number" min="0" step="0.01" placeholder="سعر الساعة" value="${rate?.hour_rate ?? ""}" style="max-width:140px;"><span class="muted">ج.م/ساعة</span></div></div>`;
+            }).join("") || `<p class="muted">لا توجد معلمات نشطات.</p>`}
+          </div>
+          <button class="primary-button" id="wallet-save-pricing" type="button" style="margin-top:14px;">حفظ الأسعار</button>
+        </section>` : ""}
+
+        <section class="content-card" style="margin-top:16px;">
+          <div class="section-heading"><div><span class="eyebrow">الأرصدة</span><h3>محافظ الطالبات</h3></div></div>
+          <div class="dash-list">
+            ${(data.students || []).map((row) => {
+              const wallet = wallets.get(row.id) || {};
+              const balance = Number(wallet.balance || 0);
+              const low = threshold > 0 && balance < threshold;
+              return `<div class="dash-row">
+                <div><strong>${this.escape(row.full_name)}</strong><small>${this.escape(row.student_code || "")} · الرصيد ${balance.toFixed(2)} ${this.escape(wallet.currency || "EGP")}</small></div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  ${low ? '<span class="status-pill" style="color:#b3261e;">رصيد منخفض</span>' : ""}
+                  <button class="secondary-button" type="button" data-wallet-deposit="${row.id}">إيداع</button>
+                  <button class="secondary-button" type="button" data-wallet-charge="${row.id}">خصم</button>
+                  <button class="secondary-button" type="button" data-wallet-open="${row.id}">السجل</button>
+                </div>
+              </div>`;
+            }).join("") || `<p class="muted">لا توجد طالبات.</p>`}
+          </div>
+        </section>`;
+
+      content.querySelector("#wallet-save-pricing")?.addEventListener("click", async (event) => {
+        event.target.disabled = true;
+        try {
+          await this.apiPost("/api/wallet", {
+            action: "pricing",
+            subscription_amount: content.querySelector("#price-subscription")?.value,
+            individual_hour: content.querySelector("#price-hour")?.value,
+            low_balance_threshold: content.querySelector("#price-threshold")?.value,
+            teacher_rates: Array.from(content.querySelectorAll("[data-rate-teacher]")).map((input) => ({
+              teacher_id: Number(input.dataset.rateTeacher),
+              hour_rate: input.value === "" ? null : Number(input.value),
+            })),
+          });
+          await this.renderWalletModule(title);
+        } catch (error) {
+          window.alert(error?.message || "تعذر حفظ الأسعار.");
+          event.target.disabled = false;
+        }
+      });
+
+      content.querySelectorAll("[data-wallet-deposit]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const amount = window.prompt("قيمة الإيداع (اشتراك مقدم أو رصيد):");
+          if (!amount) return;
+          const reason = window.prompt("سبب الإيداع:", "اشتراك مقدم") || "إيداع رصيد";
+          try {
+            await this.apiPost("/api/wallet", { action: "deposit", student_id: Number(button.dataset.walletDeposit), amount: Number(amount), reason });
+            await this.renderWalletModule(title);
+          } catch (error) { window.alert(error?.message || "تعذر الإيداع."); }
+        });
+      });
+
+      content.querySelectorAll("[data-wallet-charge]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const amount = window.prompt("قيمة الخصم:");
+          if (!amount) return;
+          const reason = window.prompt("سبب الخصم:", "خصم يدوي") || "خصم يدوي";
+          try {
+            await this.apiPost("/api/wallet", { action: "charge", student_id: Number(button.dataset.walletCharge), amount: Number(amount), reason });
+            await this.renderWalletModule(title);
+          } catch (error) { window.alert(error?.message || "تعذر الخصم."); }
+        });
+      });
+
+      content.querySelectorAll("[data-wallet-open]").forEach((button) => {
+        button.addEventListener("click", () => this.renderWalletStudent(title, button.dataset.walletOpen));
+      });
+
+      return;
+    }
+
+    return this.renderWalletStudent(title, data?.student?.id, data);
+  }
+
+  async renderWalletStudent(title, studentId, preloaded = null) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data = preloaded;
+
+    if (!data) {
+      try {
+        data = await this.apiGet(`/api/wallet?student_id=${encodeURIComponent(studentId)}`);
+      } catch (error) {
+        content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل المحفظة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+        return;
+      }
+    }
+
+    const wallet = data?.wallet || {};
+    const transactions = data?.transactions || [];
+
+    content.innerHTML = `
+      <div class="section-heading">
+        <div><span class="eyebrow">المحفظة</span><h3>${this.escape(data?.student?.full_name || title)}</h3><p>${this.escape(data?.circle?.name || "غير مرتبطة بحلقة")} ${data?.circle?.teacher_name ? `· ${this.escape(data.circle.teacher_name)}` : ""}</p></div>
+        <button class="secondary-button" id="wallet-back" type="button">رجوع</button>
+      </div>
+      <div class="reports-grid">
+        <article class="report-card"><div class="report-card-icon">💰</div><div class="report-card-body"><span class="report-card-label">الرصيد الحالي</span><strong class="report-card-value">${Number(wallet.balance || 0).toFixed(2)} ${this.escape(wallet.currency || "EGP")}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">⏱️</div><div class="report-card-body"><span class="report-card-label">سعر الساعة</span><strong class="report-card-value">${Number(data?.hour_rate || 0).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">📦</div><div class="report-card-body"><span class="report-card-label">سعر الاشتراك المقدم</span><strong class="report-card-value">${Number(data?.subscription_amount || 0).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">⚠️</div><div class="report-card-body"><span class="report-card-label">حد التنبيه</span><strong class="report-card-value">${Number(wallet.low_balance_threshold || 0).toFixed(2)}</strong></div></article>
+      </div>
+      ${wallet.low_balance ? `<div class="aw-notice" style="margin-top:12px;">تنبيه: رصيدك أقل من الحد المحدد. يرجى تجديد الاشتراك المقدم.</div>` : ""}
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">الحركة</span><h3>سجل العمليات</h3></div></div>
+        <div class="dash-list">
+          ${transactions.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.reason || row.tx_type)}</strong><small>${this.escape(String(row.created_at || ""))} · ${this.escape(row.created_by_name || "النظام")}</small></div><span class="status-pill ${Number(row.amount) < 0 ? "" : "gold"}">${Number(row.amount) > 0 ? "+" : ""}${Number(row.amount).toFixed(2)} · الرصيد ${Number(row.balance_after || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا توجد عمليات بعد.</p>`}
+        </div>
+      </section>`;
+
+    content.querySelector("#wallet-back")?.addEventListener("click", () => this.renderModule("wallet"));
+  }
+
+  async renderReferralsModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/referrals");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الإحالات</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    const staff = this.isStaff();
+
+    if (!staff) {
+      content.innerHTML = `
+        <div class="section-heading"><div><span class="eyebrow">الإحالة</span><h3>${this.escape(title)}</h3><p>شاركي كودك مع صديقة. عند تسجيلها تحصلان على خصم ومكافأة.</p></div></div>
+        <section class="content-card" style="text-align:center;">
+          <p class="muted">كودك الخاص</p>
+          <div style="font-size:34px;letter-spacing:4px;font-weight:800;color:#0e4a3a;margin:10px 0;" id="ref-code">${this.escape(data?.code?.code || "—")}</div>
+          <p class="muted">خصم الطالبة الجديدة: ${Number(data?.new_discount_amount || 0).toFixed(2)} · مكافأتك: ${Number(data?.owner_reward_amount || 0).toFixed(2)}</p>
+          <button class="secondary-button" id="ref-copy" type="button">نسخ الكود</button>
+        </section>
+        <section class="content-card" style="margin-top:16px;">
+          <div class="section-heading"><div><span class="eyebrow">السجل</span><h3>من جاءت بكودك</h3></div></div>
+          <div class="dash-list">${(data?.referrals || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.new_student_name || "طلب قيد المراجعة")}</strong><small>${this.escape(String(row.created_at || ""))}</small></div><span class="status-pill">${row.status === "accepted" ? "مقبولة" : "قيد المراجعة"} · ${Number(row.owner_reward || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا توجد إحالات بعد.</p>`}</div>
+        </section>`;
+
+      content.querySelector("#ref-copy")?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(data?.code?.code || "").catch(() => {});
+      });
+      return;
+    }
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">الإحالات</span><h3>${this.escape(title)}</h3><p>من أحالت من، وكم طالبة جاءت من كل كود، وقيمة الخصومات.</p></div></div>
+      <div class="reports-grid">
+        <article class="report-card"><div class="report-card-icon">👥</div><div class="report-card-body"><span class="report-card-label">إجمالي الإحالات</span><strong class="report-card-value">${data?.totals?.referrals || 0}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">✅</div><div class="report-card-body"><span class="report-card-label">مقبولة</span><strong class="report-card-value">${data?.totals?.accepted || 0}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">🎁</div><div class="report-card-body"><span class="report-card-label">قيمة خصومات الجديدات</span><strong class="report-card-value">${Number(data?.totals?.new_discounts || 0).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">💳</div><div class="report-card-body"><span class="report-card-label">مكافآت أصحاب الأكواد</span><strong class="report-card-value">${Number(data?.totals?.owner_rewards || 0).toFixed(2)}</strong></div></article>
+      </div>
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">إعدادات</span><h3>قيم الخصم والمكافأة</h3></div></div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <label>خصم الطالبة الجديدة<input id="ref-discount" type="number" min="0" step="0.01" value="${Number(data?.new_discount_amount || 0)}"></label>
+          <label>مكافأة صاحبة الكود<input id="ref-reward" type="number" min="0" step="0.01" value="${Number(data?.owner_reward_amount || 0)}"></label>
+          <button class="primary-button" id="ref-save" type="button" style="align-self:end;">حفظ</button>
+        </div>
+      </section>
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">الأكواد</span><h3>مقارنة الأكواد</h3></div></div>
+        <div class="dash-list">
+          ${(data?.codes || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.code)} — ${this.escape(row.owner_student_name || row.owner_user_name || "")}</strong><small>${row.total_referrals || 0} إحالة · ${row.accepted_referrals || 0} مقبولة · خصومات ${Number(row.total_new_discounts || 0).toFixed(2)}</small></div><span class="status-pill">${Number(row.total_owner_rewards || 0).toFixed(2)} مكافأة</span></div>`).join("") || `<p class="muted">لا توجد أكواد.</p>`}
+        </div>
+      </section>
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">السجل</span><h3>مَن أحال مَن</h3></div></div>
+        <div class="dash-list">
+          ${(data?.referrals || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.owner_student_name || row.owner_user_name || row.referral_code)} → ${this.escape(row.new_student_name || row.applicant_name || "قيد المراجعة")}</strong><small>${this.escape(row.referral_code)} · ${this.escape(String(row.created_at || ""))}</small></div><span class="status-pill">${row.status === "accepted" ? "مقبولة" : "قيد المراجعة"} · خصم ${Number(row.new_discount || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا توجد إحالات.</p>`}
+        </div>
+      </section>`;
+
+    content.querySelector("#ref-save")?.addEventListener("click", async () => {
+      try {
+        await this.apiPost("/api/referrals", {
+          action: "pricing",
+          new_discount_amount: content.querySelector("#ref-discount")?.value,
+          owner_reward_amount: content.querySelector("#ref-reward")?.value,
+        });
+        await this.renderReferralsModule(title);
+      } catch (error) { window.alert(error?.message || "تعذر الحفظ."); }
+    });
+  }
+
+  async renderCertificatesModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/certificates");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الشهادات</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    let students = [];
+
+    if (this.isStaff() || this.hasRole("teacher")) {
+      try {
+        const list = await this.apiGet("/api/students");
+        students = Array.isArray(list?.students) ? list.students : Array.isArray(list?.data) ? list.data : [];
+      } catch { students = []; }
+    }
+
+    const academy = data?.academy || {};
+
+    content.innerHTML = `
+      ${this.r3PrintStyle()}
+      <div class="section-heading no-print"><div><span class="eyebrow">الشهادات</span><h3>${this.escape(title)}</h3><p>شهادة إتمام بهوية الأكاديمية ورقم مرجعي فريد وتاريخ هجري وميلادي.</p></div></div>
+      ${this.isStaff() || this.hasRole("teacher") ? `
+      <section class="content-card no-print">
+        <div class="section-heading"><div><span class="eyebrow">إصدار</span><h3>شهادة جديدة</h3></div></div>
+        <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
+          <label>الطالبة<select id="cert-student">${this.r3StudentOptions(students)}</select></label>
+          <label>النوع<select id="cert-type"><option value="juz">جزء</option><option value="surah">سورة</option><option value="level">مستوى</option><option value="course">دورة</option></select></label>
+          <label>العنوان<input id="cert-title" placeholder="شهادة إتمام حفظ الجزء الأول"></label>
+          <label>رقم الجزء<input id="cert-juz" type="number" min="1" max="30"></label>
+          <label>اسم المستوى<input id="cert-level"></label>
+        </div>
+        <button class="primary-button" id="cert-issue" type="button" style="margin-top:12px;">إصدار الشهادة</button>
+      </section>` : ""}
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">القائمة</span><h3>الشهادات</h3></div></div>
+        <div class="dash-list">
+          ${(data?.certificates || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.title)}</strong><small>${this.escape(row.student_name || "")} · ${this.escape(row.reference)} · ${this.escape(String(row.issued_on || ""))} ${row.hijri_date ? `· ${this.escape(row.hijri_date)}` : ""}</small></div><div style="display:flex;gap:6px;"><button class="secondary-button no-print" type="button" data-cert-print="${row.id}">طباعة / PDF</button></div></div>`).join("") || `<p class="muted">لا توجد شهادات بعد.</p>`}
+        </div>
+      </section>
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">التحقق</span><h3>تحقق من شهادة</h3><p>هذه الصفحة متاحة للجميع من صفحة التحقق العلنية.</p></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;"><input id="cert-verify-ref" placeholder="AW-CERT-XXXXXX" style="max-width:260px;"><button class="secondary-button" id="cert-verify" type="button">تحقق</button></div>
+        <div id="cert-verify-result" style="margin-top:12px;"></div>
+      </section>
+      <div id="cert-print-area"></div>`;
+
+    content.querySelector("#cert-issue")?.addEventListener("click", async () => {
+      try {
+        await this.apiPost("/api/certificates", {
+          student_id: Number(content.querySelector("#cert-student")?.value),
+          cert_type: content.querySelector("#cert-type")?.value,
+          title: content.querySelector("#cert-title")?.value,
+          juz_number: content.querySelector("#cert-juz")?.value || null,
+          level_name: content.querySelector("#cert-level")?.value || null,
+        });
+        await this.renderCertificatesModule(title);
+      } catch (error) { window.alert(error?.message || "تعذر إصدار الشهادة."); }
+    });
+
+    content.querySelectorAll("[data-cert-print]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const row = (data?.certificates || []).find((item) => Number(item.id) === Number(button.dataset.certPrint));
+        if (!row) return;
+        const area = content.querySelector("#cert-print-area");
+        if (area) {
+          area.innerHTML = `
+            <section class="content-card" style="margin-top:16px;text-align:center;padding:40px;border:8px double #0e4a3a;">
+              ${academy.logo_url ? `<img src="${this.escape(academy.logo_url)}" alt="logo" style="max-height:80px;">` : ""}
+              <h2>${this.escape(academy.name || "أكاديمية الأوَّابين")}</h2>
+              <p>تشهد الأكاديمية بأن</p>
+              <h2>${this.escape(row.student_name || "")}</h2>
+              <p>قد أتمت ${this.escape(row.title)}</p>
+              <p>${this.escape(String(row.issued_on || ""))} م — ${this.escape(row.hijri_date || "")}</p>
+              <p style="letter-spacing:2px;">رقم مرجعي: ${this.escape(row.reference)}</p>
+              <p>${this.escape(academy.signature_name || "")}</p>
+              ${academy.stamp_url ? `<img src="${this.escape(academy.stamp_url)}" alt="stamp" style="max-height:90px;">` : ""}
+            </section>`;
+        }
+        window.print();
+      });
+    });
+
+    content.querySelector("#cert-verify")?.addEventListener("click", async () => {
+      const reference = content.querySelector("#cert-verify-ref")?.value?.trim();
+      const box = content.querySelector("#cert-verify-result");
+      if (!reference || !box) return;
+      try {
+        const result = await this.apiGet(`/api/certificates?reference=${encodeURIComponent(reference)}`);
+        box.innerHTML = result?.valid
+          ? `<div class="aw-notice">شهادة صحيحة: ${this.escape(result.certificate?.title || "")} — ${this.escape(result.certificate?.student_name || "")} · ${this.escape(String(result.certificate?.issued_on || ""))}</div>`
+          : `<div class="empty-state"><h3>غير صحيحة</h3><p>${this.escape(result?.message || "لا توجد شهادة بهذا الرقم.")}</p></div>`;
+      } catch (error) { box.textContent = error?.message || "تعذر التحقق."; }
+    });
+  }
+
+  async renderStudentReportModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let students = [];
+
+    try {
+      const list = await this.apiGet("/api/wallet");
+      students = Array.isArray(list?.students) ? list.students : [];
+    } catch { students = []; }
+
+    if (this.isStaff() && students.length) {
+      content.innerHTML = `
+        <div class="section-heading"><div><span class="eyebrow">التقارير</span><h3>${this.escape(title)}</h3><p>تقرير كامل لكل طالبة في صفحة واحدة مع تصدير PDF.</p></div></div>
+        <section class="content-card"><label>اختاري الطالبة<select id="report-student">${this.r3StudentOptions(students)}</select></label><button class="primary-button" id="report-open" type="button" style="margin-top:12px;">عرض التقرير</button></section>`;
+      content.querySelector("#report-open")?.addEventListener("click", () =>
+        this.renderStudentReportDetail(title, content.querySelector("#report-student")?.value)
+      );
+      return;
+    }
+
+    try {
+      const wallet = await this.apiGet("/api/wallet");
+      if (wallet?.student?.id) {
+        return this.renderStudentReportDetail(title, wallet.student.id);
+      }
+    } catch {}
+
+    content.innerHTML = `<div class="empty-state"><h3>لا توجد طالبة مرتبطة بحسابك</h3></div>`;
+  }
+
+  async renderStudentReportDetail(title, studentId) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let report;
+
+    try {
+      const data = await this.apiGet(`/api/reports?type=student&student_id=${encodeURIComponent(studentId)}`);
+      report = data.report;
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل التقرير</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    const student = report.student || {};
+    const mem = report.memorization || [];
+    const surahs = report.surahs || [];
+    const plans = report.weekly_recitation?.plans || [];
+    const days = report.weekly_recitation?.days || [];
+    const buddy = report.buddy || [];
+    const tests = report.tests || [];
+    const notes = report.teacher_notes || [];
+    const finance = report.finance || {};
+    const weak = report.weak_points || [];
+
+    content.innerHTML = `
+      ${this.r3PrintStyle()}
+      <div class="section-heading no-print"><div><span class="eyebrow">تقرير شامل</span><h3>${this.escape(student.full_name || title)}</h3><p>${this.escape(student.student_code || "")}</p></div><div style="display:flex;gap:8px;"><button class="secondary-button" id="report-back" type="button">رجوع</button><button class="primary-button" id="report-print" type="button">تصدير PDF</button></div></div>
+
+      <div class="reports-grid">
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">العمر</span><strong class="report-card-value">${student.age ?? "—"}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">الحلقة</span><strong class="report-card-value">${this.escape(report.circle?.name || "—")}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">المعلمة</span><strong class="report-card-value">${this.escape(report.circle?.teacher_name || "—")}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">المسار</span><strong class="report-card-value">${this.escape(report.path?.path_name || "—")} ${this.escape(report.path?.level_name || "")}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">تاريخ الالتحاق</span><strong class="report-card-value">${this.escape(report.enrolled_on || "—")}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">الرصيد</span><strong class="report-card-value">${Number(finance.balance || 0).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">نسبة الحضور</span><strong class="report-card-value">${report.attendance?.rate ?? "—"}%</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">السلسلة</span><strong class="report-card-value">${report.streak?.current_streak || 0} يوم</strong></div></article>
+      </div>
+
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>الحفظ والتقدم</h3></div></div>
+        <div class="dash-list">${mem.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.activity_type)}</strong><small>${row.entries} سجل · كمية ${Number(row.amount || 0)} · جودة ${Number(row.quality || 0).toFixed(1)}%</small></div></div>`).join("") || `<p class="muted">لا توجد سجلات حفظ.</p>`}</div>
+        <h4 style="margin-top:12px;">سرد السور</h4>
+        <div class="dash-list">${surahs.map((row) => `<div class="dash-row"><strong>${this.escape(row.surah_name || row.surah_number)}</strong><span class="muted">${row.entries} مرة · ${Number(row.quality || 0).toFixed(0)}%</span></div>`).join("") || `<p class="muted">لا يوجد سرد سور.</p>`}</div>
+      </section>
+
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>السرد الأسبوعي</h3></div></div>
+        <div class="dash-list">${plans.map((plan) => `<div class="dash-row"><div><strong>أسبوع ${this.escape(plan.week_start)}</strong><small>${plan.scope === "all" ? "كل المحفوظ" : this.escape(plan.portion_label || "مقدار محدد")} · ${plan.good_days}/${plan.recorded_days} يوم جيد</small></div></div>`).join("") || `<p class="muted">لا سرد أسبوعي.</p>`}</div>
+      </section>
+
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>التسميع مع الرفيقة</h3></div></div>
+        <div class="dash-list">${buddy.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.followup_date)} · ${this.escape(row.buddy_name || "")}</strong><small>${this.escape(row.buddy_note || row.student_note || "")}</small></div><span class="status-pill">${row.status === "completed" ? "تم" : row.status === "missed" ? "لم يتم" : "بانتظار"}${row.teacher_approved_at ? " · معتمد" : ""}</span></div>`).join("") || `<p class="muted">لا تسميع مسجل.</p>`}</div>
+      </section>
+
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>الاختبارات والتقييمات</h3></div></div>
+        <div class="dash-list">${tests.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.title)}</strong><small>${this.escape(row.test_type)} · ${this.escape(String(row.created_at || ""))}</small></div><span class="status-pill">${Number(row.score || 0)} / ${Number(row.max_score || 0)}</span></div>`).join("") || `<p class="muted">لا اختبارات.</p>`}</div>
+      </section>
+
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>أوجه القصور والملاحظات والمالية</h3></div></div>
+        ${weak.length ? `<div class="dash-list">${weak.map((item) => `<div class="dash-row"><strong style="color:#b3261e;">${this.escape(item)}</strong></div>`).join("")}</div>` : `<p class="muted">لا أوجه قصور.</p>`}
+        <div class="dash-list" style="margin-top:10px;">${notes.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.surah_name || row.activity_type)}</strong><small>${this.escape(row.teacher_note)}</small></div><span class="muted">${this.escape(String(row.recorded_at || ""))}</span></div>`).join("") || `<p class="muted">لا ملاحظات.</p>`}</div>
+        <p class="muted" style="margin-top:10px;">إجمالي المدفوع: ${Number(finance.paid_total || 0).toFixed(2)} · الرصيد: ${Number(finance.balance || 0).toFixed(2)}</p>
+      </section>`;
+
+    content.querySelector("#report-back")?.addEventListener("click", () => this.renderModule("student-report"));
+    content.querySelector("#report-print")?.addEventListener("click", () => window.print());
+  }
+
+  async renderTeacherReportModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/reports?type=teachers");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل التقرير</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    const teachers = data?.teachers || [];
+    const maxStudents = Math.max(1, ...teachers.map((row) => row.students || 0));
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">الإدارة</span><h3>${this.escape(title)}</h3><p>الالتزام وانتظام التقارير وأداء الطالبات والتقييمات والمستحقات.</p></div></div>
+      <section class="content-card">
+        <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead><tr style="text-align:right;background:#f3f6f4;"><th style="padding:8px;">المعلمة</th><th>الطالبات</th><th>حلقات</th><th>التزام ٣٠ يوم</th><th>تقارير ٣٠ يوم</th><th>جودة الطالبات</th><th>التقييم</th><th>سردات</th><th>مستحقات</th></tr></thead>
+          <tbody>${teachers.map((row) => `<tr style="border-bottom:1px solid #eee;"><td style="padding:8px;"><strong>${this.escape(row.teacher.full_name)}</strong></td><td>${row.students}</td><td>${row.circles}</td><td>${row.commitment ?? "—"}%</td><td>${row.reports_30d}</td><td>${row.student_quality || 0}%</td><td>${row.feedback_rating || "—"} (${row.feedback_count})</td><td>${row.recitations_recorded}</td><td>${Number(row.dues_pending || 0).toFixed(2)}</td></tr>`).join("") || `<tr><td colspan="9" class="muted" style="padding:12px;">لا توجد معلمات.</td></tr>`}</tbody>
+        </table></div>
+      </section>
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>مقارنة عدد الطالبات</h3></div></div>
+        <div class="dash-list">${teachers.map((row) => `<div class="dash-row"><strong style="min-width:120px;">${this.escape(row.teacher.full_name)}</strong><div style="flex:1;background:#eee;border-radius:8px;height:18px;overflow:hidden;"><div style="width:${Math.round(((row.students || 0) / maxStudents) * 100)}%;height:100%;background:#0e4a3a;"></div></div><span>${row.students}</span></div>`).join("")}</div>
+      </section>`;
+  }
+
+  async renderAdminInsightsModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/reports?type=insights");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل اللوحة</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    const insights = data?.insights || {};
+    const weekly = insights.weekly || [];
+    const needs = insights.needs_action || {};
+    const maxSessions = Math.max(1, ...weekly.map((row) => Number(row.sessions || 0)));
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">اليوم</span><h3>${this.escape(title)}</h3><p>${this.escape(insights.today || "")}</p></div></div>
+      <div class="reports-grid">
+        <article class="report-card"><div class="report-card-icon">📅</div><div class="report-card-body"><span class="report-card-label">حصص اليوم</span><strong class="report-card-value">${insights.today_sessions || 0}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">✅</div><div class="report-card-body"><span class="report-card-label">مكتملة</span><strong class="report-card-value">${insights.today_completed || 0}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">🟢</div><div class="report-card-body"><span class="report-card-label">حضور اليوم</span><strong class="report-card-value">${insights.today_present || 0}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">🔴</div><div class="report-card-body"><span class="report-card-label">غياب اليوم</span><strong class="report-card-value">${insights.today_absent || 0}</strong></div></article>
+      </div>
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>اتجاه آخر ٧ أيام</h3></div></div>
+        <div class="dash-list">${weekly.map((row) => `<div class="dash-row"><strong style="min-width:95px;">${this.escape(row.date)}</strong><div style="flex:1;background:#eee;height:16px;border-radius:8px;overflow:hidden;"><div style="width:${Math.round((Number(row.sessions || 0) / maxSessions) * 100)}%;height:100%;background:#1f6f57;"></div></div><span class="muted">${row.sessions || 0} حصة · ${row.present || 0} حضور · إيداعات ${Number(row.deposits || 0).toFixed(0)}</span></div>`).join("")}</div>
+      </section>
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><span class="eyebrow">يحتاج تصرف</span><h3>خانة المتابعة</h3></div></div>
+        <h4>طالبات رصيدهن منخفض أو صفر (${(needs.low_balance || []).length})</h4>
+        <div class="dash-list">${(needs.low_balance || []).map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name)}</strong><span class="status-pill">${Number(row.balance || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+        <h4 style="margin-top:12px;">غياب متكرر (${(needs.frequent_absence || []).length})</h4>
+        <div class="dash-list">${(needs.frequent_absence || []).map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name)}</strong><span class="status-pill">${row.absences} غياب</span></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+        <h4 style="margin-top:12px;">حلقات بلا معلمة (${(needs.circles_without_teacher || []).length})</h4>
+        <div class="dash-list">${(needs.circles_without_teacher || []).map((row) => `<div class="dash-row"><strong>${this.escape(row.name)}</strong></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+        <h4 style="margin-top:12px;">طالبات بلا رفيقة (${(needs.students_without_buddy || []).length})</h4>
+        <div class="dash-list">${(needs.students_without_buddy || []).map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name)}</strong></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+        <h4 style="margin-top:12px;">طلبات تنتظر أكثر من ٤٨ ساعة (${(needs.pending_applications || []).length})</h4>
+        <div class="dash-list">${(needs.pending_applications || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.full_name)}</strong><small>${this.escape(String(row.created_at || ""))}</small></div><span class="status-pill">${row.hours_waiting} ساعة</span></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+      </section>`;
+  }
+
+  async renderBuddyRecitationModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/buddy-recitation");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل التسميع</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    if (!data?.student_id && Array.isArray(data?.students) && data.students.length) {
+      content.innerHTML = `
+        <div class="section-heading"><div><span class="eyebrow">الرفيقة</span><h3>${this.escape(title)}</h3><p>اختاري الطالبة لعرض تسميع اليوم.</p></div></div>
+        <section class="content-card"><div class="dash-list">${data.students.map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name || row)}</strong><button class="secondary-button" type="button" data-buddy-open="${row.id || row}">عرض</button></div>`).join("")}</div></section>`;
+      content.querySelectorAll("[data-buddy-open]").forEach((button) => {
+        button.addEventListener("click", () => this.renderBuddyRecitationDetail(title, button.dataset.buddyOpen));
+      });
+      return;
+    }
+
+    return this.renderBuddyRecitationDetail(title, data?.student_id, data);
+  }
+
+  async renderBuddyRecitationDetail(title, studentId, preloaded = null) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data = preloaded;
+
+    if (!data) {
+      try {
+        data = await this.apiGet(`/api/buddy-recitation?student_id=${encodeURIComponent(studentId)}`);
+      } catch (error) {
+        content.innerHTML = `<div class="empty-state"><h3>تعذر التحميل</h3><p>${this.escape(error?.message || "")}</p></div>`;
+        return;
+      }
+    }
+
+    const pair = data?.pair;
+    const followup = data?.followup;
+    const substitute = data?.substitute;
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">${this.escape(data?.today || "")}</span><h3>${this.escape(title)}</h3><p>الصفحه الورد لرفيقتها، والرفيقة تسجّل تم أو لم يتم، والمعلمة تعتمد.</p></div></div>
+      ${pair ? `
+      <section class="content-card">
+        <div class="dash-list">
+          <div class="dash-row"><div><strong>${this.escape(pair.student_name || "")} ↔ ${this.escape(pair.buddy_name || "")}</strong><small>الرفيقة الأساسية</small></div><span class="status-pill">${followup?.status === "completed" ? "تم" : followup?.status === "missed" ? "لم يتم" : "بانتظار"}</span></div>
+        </div>
+        <div style="display:grid;gap:10px;margin-top:14px;">
+          <label>ملاحظة التسميع<input id="buddy-note" value="${this.escape(followup?.buddy_note || followup?.student_note || "")}" placeholder="ملاحظة أو وصف"></label>
+          <label>رابط التسجيل الصوتي (اختياري)<input id="buddy-audio" value="${this.escape(followup?.audio_url || "")}" placeholder="https://..."></label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="primary-button" type="button" data-buddy-result="done">تم التسميع</button>
+            <button class="secondary-button" type="button" data-buddy-result="not_done">لم يتم</button>
+            ${followup?.teacher_approved_at ? `<span class="status-pill gold">معتمد من المعلمة</span>` : data?.can_approve && followup?.status === "completed" ? `<button class="secondary-button" type="button" id="buddy-approve">اعتماد المعلمة</button>` : ""}
+          </div>
+        </div>
+      </section>` : `<div class="empty-state"><h3>لا توجد رفيقة</h3><p>اطلبي من المعلمة ربطك برفيقة.</p></div>`}
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><h3>بديلة لليوم</h3><p>${substitute ? `البديلة الحالية: ${this.escape(substitute.substitute_name || "بانتظار التعيين")}` : "إذا غابت رفيقتك اطلبي بديلة من نفس الحلقة لهذا اليوم فقط."}</p></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+          <label>بديلة متاحة<select id="buddy-substitute"><option value="">اختاري</option>${(data?.available_substitutes || []).map((row) => `<option value="${row.student_id}">${this.escape(row.full_name)}</option>`).join("")}</select></label>
+          <button class="secondary-button" id="buddy-request" type="button">أطلب رفيقة</button>
+          ${substitute?.id && data?.can_approve ? `<button class="secondary-button" id="buddy-match" type="button">تعيين البديلة</button>` : ""}
+        </div>
+      </section>`;
+
+    content.querySelectorAll("[data-buddy-result]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await this.apiPost("/api/buddy-recitation", {
+            action: "confirm",
+            student_id: Number(data.student_id),
+            pair_id: Number(pair.id),
+            result: button.dataset.buddyResult,
+            note: content.querySelector("#buddy-note")?.value,
+            audio_url: content.querySelector("#buddy-audio")?.value,
+          });
+          await this.renderBuddyRecitationDetail(title, data.student_id);
+        } catch (error) {
+          window.alert(error?.message || "تعذر التسجيل.");
+          button.disabled = false;
+        }
+      });
+    });
+
+    content.querySelector("#buddy-approve")?.addEventListener("click", async () => {
+      try {
+        await this.apiPost("/api/buddy-recitation", { action: "approve", followup_id: Number(followup.id) });
+        await this.renderBuddyRecitationDetail(title, data.student_id);
+      } catch (error) { window.alert(error?.message || "تعذر الاعتماد."); }
+    });
+
+    content.querySelector("#buddy-request")?.addEventListener("click", async () => {
+      try {
+        await this.apiPost("/api/buddy-recitation", { action: "request-substitute", student_id: Number(data.student_id) });
+        window.alert("تم إرسال طلب رفيقة بديلة لهذا اليوم.");
+        await this.renderBuddyRecitationDetail(title, data.student_id);
+      } catch (error) { window.alert(error?.message || "تعذر الطلب."); }
+    });
+
+    content.querySelector("#buddy-match")?.addEventListener("click", async () => {
+      const chosen = content.querySelector("#buddy-substitute")?.value;
+      if (!chosen) { window.alert("اختاري البديلة أولًا."); return; }
+      try {
+        await this.apiPost("/api/buddy-recitation", { action: "match-substitute", request_id: Number(substitute.id), substitute_student_id: Number(chosen) });
+        await this.renderBuddyRecitationDetail(title, data.student_id);
+      } catch (error) { window.alert(error?.message || "تعذر التعيين."); }
+    });
+  }
+
+  async renderWeeklyRecitationModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    let data;
+
+    try {
+      data = await this.apiGet("/api/weekly-recitation");
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل السرد</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+
+    let students = [];
+
+    if (this.isStaff() || this.hasRole("teacher")) {
+      try {
+        const list = await this.apiGet("/api/wallet");
+        students = Array.isArray(list?.students) ? list.students : [];
+      } catch { students = []; }
+    }
+
+    const plans = data?.plans || [];
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">السرد</span><h3>${this.escape(title)}</h3><p>سرد لكل المحفوظ أو مقدار تحدده المعلمة، موزعًا على أيام الأسبوع.</p></div></div>
+      ${students.length ? `
+      <section class="content-card">
+        <div class="section-heading"><div><h3>إعداد سرد أسبوعي</h3></div></div>
+        <div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));">
+          <label>الطالبة<select id="wrec-student">${this.r3StudentOptions(students)}</select></label>
+          <label>النطاق<select id="wrec-scope"><option value="all">كل المحفوظ</option><option value="amount">مقدار محدد</option></select></label>
+          <label>عدد الأجزاء<input id="wrec-juz" type="number" min="0" step="0.25"></label>
+          <label>الوصف<input id="wrec-label" placeholder="من سورة البقرة إلى آل عمران"></label>
+        </div>
+        <button class="primary-button" id="wrec-create" type="button" style="margin-top:12px;">حفظ السرد</button>
+      </section>` : ""}
+      ${plans.map((item) => `
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">أسبوع ${this.escape(item.plan.week_start)}</span><h3>${this.escape(item.plan.student_name)}</h3><p>${item.plan.scope === "all" ? "كل المحفوظ" : this.escape(item.plan.portion_label || "مقدار محدد")} ${item.plan.total_juz ? `· ${item.plan.total_juz} جزء` : ""} ${item.plan.circle_name ? `· ${this.escape(item.plan.circle_name)}` : ""}</p></div></div>
+        <div class="dash-list">
+          ${(item.days || []).map((day) => `<div class="dash-row"><div><strong>اليوم ${day.day_index} · ${this.escape(day.day_date)}</strong><small>${this.escape(day.portion_label || "")}${day.teacher_note ? ` · ${this.escape(day.teacher_note)}` : ""}</small></div><div style="display:flex;gap:6px;align-items:center;"><span class="status-pill ${day.result === "excellent" || day.result === "good" ? "gold" : ""}">${day.result === "pending" ? "بانتظار" : day.result === "excellent" ? "ممتاز" : day.result === "good" ? "جيد" : day.result === "weak" ? "ضعيف" : "غائب"}</span>${(this.isStaff() || this.hasRole("teacher")) ? `<button class="secondary-button" type="button" data-wrec-result="${day.id}">تسجيل</button>` : ""}</div></div>`).join("")}
+        </div>
+      </section>`).join("") || `<section class="content-card" style="margin-top:16px;"><p class="muted">لا يوجد سرد أسبوعي بعد.</p></section>`}`;
+
+    content.querySelector("#wrec-create")?.addEventListener("click", async () => {
+      try {
+        await this.apiPost("/api/weekly-recitation", {
+          student_id: Number(content.querySelector("#wrec-student")?.value),
+          scope: content.querySelector("#wrec-scope")?.value,
+          total_juz: content.querySelector("#wrec-juz")?.value || null,
+          portion_label: content.querySelector("#wrec-label")?.value || null,
+        });
+        await this.renderWeeklyRecitationModule(title);
+      } catch (error) { window.alert(error?.message || "تعذر حفظ السرد."); }
+    });
+
+    content.querySelectorAll("[data-wrec-result]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const choice = window.prompt("النتيجة: excellent / good / weak / missed", "good");
+        if (!choice) return;
+        try {
+          await this.apiPost("/api/weekly-recitation", { action: "result", day_id: Number(button.dataset.wrecResult), result: choice });
+          await this.renderWeeklyRecitationModule(title);
+        } catch (error) { window.alert(error?.message || "تعذر التسجيل."); }
       });
     });
   }
@@ -15870,6 +16624,14 @@ export class App {
       ["circle-room", "غرفة الحلقة", "الحصة المباشرة", true],
       ["teacher-assistant", "مساعد المعلمة", "تحضير وتقارير", staff || this.hasRole("teacher")],
       ["streak", "سلسلة الإنجاز", "الورد والتسميع", true],
+      ["wallet", "المحفظة والرسوم", "الرصيد والأسعار", true],
+      ["referrals", "الإحالات", "كود الخصم والمكافأة", true],
+      ["certificates", "الشهادات", "شهادات الإتمام والتحقق", true],
+      ["student-report", "تقرير طالبة", "ملف شامل وPDF", staff || this.hasRole("student") || this.hasRole("guardian")],
+      ["teacher-report", "تقرير المعلمات", "الالتزام والمستحقات", staff],
+      ["admin-insights", "لوحة الإدارة", "اليوم ويحتاج تصرفًا", staff],
+      ["buddy-recitation", "التسميع مع الرفيقة", "تم أو لم يتم", true],
+      ["weekly-recitation", "السرد الأسبوعي", "سرد المحفوظ", true],
       ["payments", "المالية", "المدفوعات والاشتراكات", true],
       ["finance", "الإيرادات والمصروفات", "الملخص المالي والمصروفات", staff],
       ["audit", "سجل العمليات", "العمليات الإدارية الحساسة", staff],
@@ -15902,6 +16664,7 @@ export class App {
             <button type="button" data-public="landing">الرئيسية</button>
             <button type="button" data-public="admission">طلب الالتحاق</button>
             <button type="button" data-public="status">متابعة الطلب</button>
+            <button type="button" data-public="certificate">تحقق من شهادة</button>
             <button type="button" class="aw-public-login" data-public="login">تسجيل الدخول</button>
           </nav>
         </header>
@@ -15925,8 +16688,48 @@ export class App {
         if (target === "landing") this.renderPublicLanding();
         if (target === "admission") this.renderPublicAdmission();
         if (target === "status") this.renderApplicationStatus();
+        if (target === "certificate") this.renderPublicCertificateVerify();
         if (target === "login") this.renderLogin();
       });
+    });
+  }
+
+  renderPublicCertificateVerify(message = "") {
+    this.root.innerHTML = this.publicShell(`
+      <section class="aw-hero" style="min-height:auto;">
+        <div class="aw-hero-copy">
+          <span class="aw-eyebrow">التحقق من الشهادات</span>
+          <h1>تحقّقي من صحة الشهادة</h1>
+          <p>أدخلي الرقم المرجعي المطبوع على الشهادة. يبدأ بـ AW-CERT.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+            <input id="public-cert-ref" placeholder="AW-CERT-XXXXXX" style="padding:12px;border-radius:10px;border:1px solid #cfd8d3;min-width:240px;">
+            <button class="aw-cta" type="button" id="public-cert-check">تحقق</button>
+          </div>
+          <div id="public-cert-result" style="margin-top:16px;"></div>
+          ${message ? `<div class="aw-notice">${this.escape(message)}</div>` : ""}
+        </div>
+      </section>
+    `);
+
+    this.bindPublicNavigation();
+
+    this.root.querySelector("#public-cert-check")?.addEventListener("click", async () => {
+      const reference = this.root.querySelector("#public-cert-ref")?.value?.trim();
+      const box = this.root.querySelector("#public-cert-result");
+      if (!reference || !box) return;
+      box.textContent = "جاري التحقق...";
+      try {
+        const result = await this.apiGet(`/api/certificates?reference=${encodeURIComponent(reference)}`);
+        if (result?.valid) {
+          const cert = result.certificate || {};
+          const academy = result.academy || {};
+          box.innerHTML = `<div class="aw-notice"><strong>شهادة صحيحة ✓</strong><br>${this.escape(cert.title || "")}<br>${this.escape(cert.student_name || "")}<br>${this.escape(academy.name || "أكاديمية الأوَّابين")} · ${this.escape(String(cert.issued_on || ""))} م ${cert.hijri_date ? `· ${this.escape(cert.hijri_date)}` : ""}<br>الرقم: ${this.escape(cert.reference || "")}</div>`;
+        } else {
+          box.innerHTML = `<div class="aw-notice">${this.escape(result?.message || "لا توجد شهادة بهذا الرقم.")}</div>`;
+        }
+      } catch (error) {
+        box.textContent = error?.message || "تعذر التحقق.";
+      }
     });
   }
 
@@ -16118,8 +16921,20 @@ export class App {
 
           <section class="aw-step" data-step="3">
             <div class="aw-grid">
+              <label>العمر
+                <input name="age" type="number" min="4" max="100" placeholder="مثال: 14">
+              </label>
               <label>مقدار الحفظ الحالي
                 <input name="quran_memorized_amount" placeholder="مثال: 5 أجزاء">
+              </label>
+              <label>عدد الأجزاء المحفوظة
+                <input name="memorized_juz" type="number" min="0" max="30" step="0.25" placeholder="مثال: 5">
+              </label>
+              <label>عدد السور المحفوظة
+                <input name="memorized_surahs_count" type="number" min="0" max="114" placeholder="مثال: 20">
+              </label>
+              <label>عدد الأجزاء المراجعة
+                <input name="reviewed_juz" type="number" min="0" max="30" step="0.25" placeholder="مثال: 3">
               </label>
               <label>السور المحفوظة
                 <input name="memorized_surahs" placeholder="مثال: البقرة، آل عمران">
@@ -16174,6 +16989,9 @@ export class App {
                 <input name="guardian_relationship" placeholder="مثال: الأم">
               </label>
             </div>
+            <label>كود الإحالة (اختياري)
+              <input name="referral_code" placeholder="AWXXXXX" style="text-transform:uppercase;">
+            </label>
             <label>ملاحظات إضافية
               <textarea name="notes" rows="3"></textarea>
             </label>
@@ -16452,6 +17270,8 @@ export class App {
             <p>احتفظي برقم الطلب لمتابعة الحالة:</p>
             <div class="aw-reference">${this.escape(code)}</div>
             <p>يمكنك متابعة الحالة برقم الطلب ورقم الهاتف.</p>
+            ${result?.data?.trial_required ? `<p>المسار الفردي يشمل حلقة تجريبية لتحديد المستوى قبل البدء.</p>` : ""}
+            ${result?.data?.referral_discount ? `<p>تم تطبيق خصم الإحالة: ${this.escape(String(result.data.referral_discount))}</p>` : ""}
             <div class="aw-form-actions">
               <button class="aw-cta" type="button" id="admission-go-status">متابعة الطلب</button>
               <button class="aw-cta ghost" type="button" id="admission-go-home">الصفحة الرئيسية</button>
