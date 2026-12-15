@@ -284,6 +284,38 @@ async function studentReport(db, studentId) {
   };
 }
 
+/* ---------- sponsor-safe report (no private contact or money) ---------- */
+
+function sponsorSafeReport(report) {
+  const student = report.student || {};
+
+  return {
+    privacy: "sponsor_limited",
+    student: {
+      id: student.id,
+      full_name: student.full_name,
+      student_code: student.student_code,
+      educational_level: student.educational_level ?? null,
+    },
+    circle: report.circle
+      ? {
+          id: report.circle.id,
+          name: report.circle.name,
+          teacher_name: report.circle.teacher_name || null,
+        }
+      : null,
+    enrolled_on: report.enrolled_on,
+    path: report.path,
+    memorization: report.memorization,
+    surahs: report.surahs,
+    weekly_recitation: report.weekly_recitation,
+    attendance: report.attendance,
+    tests: report.tests,
+    streak: report.streak,
+    weak_points: report.weak_points,
+  };
+}
+
 /* ---------- all teachers ---------- */
 
 async function teachersReport(db) {
@@ -556,7 +588,27 @@ export async function onRequestGet({ request, env }) {
       return errorResponse("STUDENT_ID_REQUIRED");
     }
 
-    if (!(await scopeAllowsStudent(db, auth.user, studentId))) {
+    const activeRole = auth.user.active_role || auth.user.role;
+    let sponsorAllowed = false;
+
+    if (activeRole === "sponsor") {
+      const link = await db
+        .prepare(`
+          SELECT 1 AS found
+          FROM sponsorship_beneficiaries sb
+          INNER JOIN sponsorships sp ON sp.id = sb.sponsorship_id
+          WHERE sb.student_id = ?1
+            AND sp.sponsor_user_id = ?2
+            AND sb.status != 'cancelled'
+          LIMIT 1
+        `)
+        .bind(studentId, auth.user.id)
+        .first();
+
+      sponsorAllowed = Boolean(link?.found);
+    }
+
+    if (!sponsorAllowed && !(await scopeAllowsStudent(db, auth.user, studentId))) {
       return errorResponse("FORBIDDEN", 403);
     }
 
@@ -564,7 +616,9 @@ export async function onRequestGet({ request, env }) {
 
     if (!report) return errorResponse("STUDENT_NOT_FOUND", 404);
 
-    return json({ success: true, type, report });
+    const finalReport = sponsorAllowed ? sponsorSafeReport(report) : report;
+
+    return json({ success: true, type, report: finalReport });
   }
 
   if (!hasGlobalScope(auth.user)) {

@@ -135,6 +135,7 @@ async function getCurrentUser(request, env) {
         s.user_id,
         s.expires_at,
         s.revoked_at,
+        s.active_role AS session_active_role,
 
         u.id,
         u.role,
@@ -196,7 +197,11 @@ async function getCurrentUser(request, env) {
     session_id: row.session_id,
   };
 
-  return await attachRoleContext(env.DB, baseUser);
+  return await attachRoleContext(
+    env.DB,
+    baseUser,
+    row.session_active_role
+  );
 }
 
 
@@ -246,7 +251,11 @@ async function getUserRoles(db, userId, legacyRole = null) {
   return [];
 }
 
-async function attachRoleContext(db, user) {
+async function attachRoleContext(
+  db,
+  user,
+  sessionActiveRole = null
+) {
   if (!user || !user.id) {
     return user;
   }
@@ -257,17 +266,32 @@ async function attachRoleContext(db, user) {
     user.role
   );
 
+  const requested =
+    typeof sessionActiveRole === "string" &&
+    sessionActiveRole.trim() !== ""
+      ? sessionActiveRole.trim()
+      : null;
+
   const activeRole =
-    roles.includes(user.role)
-      ? user.role
-      : roles[0] || user.role || null;
+    requested && roles.includes(requested)
+      ? requested
+      : roles.includes(user.role)
+        ? user.role
+        : roles[0] || user.role || null;
+
+  /*
+   * Many older APIs check `role === "admin"`. The owner has every
+   * admin right, so this legacy field maps owner to admin. The exact
+   * role stays in `active_role` and the full list in `roles`.
+   */
+  const legacyRole = activeRole === "owner" ? "admin" : activeRole;
 
   return {
     ...user,
     roles,
     active_role: activeRole,
     // Backward compatibility for existing APIs.
-    role: activeRole,
+    role: legacyRole,
   };
 }
 
@@ -308,11 +332,14 @@ async function hasPermission(
   }
 
   const userRoles =
-    Array.isArray(user?.roles)
-      ? user.roles
-      : user?.role
-        ? [user.role]
-        : [];
+    typeof user?.active_role === "string" &&
+    user.active_role.trim() !== ""
+      ? [user.active_role.trim()]
+      : Array.isArray(user?.roles)
+        ? user.roles
+        : user?.role
+          ? [user.role]
+          : [];
 
   // The owner has full control, like the admin.
   if (
@@ -419,19 +446,32 @@ async function requirePermission(
   };
 }
 
+function effectiveRoles(user) {
+  if (!user) return [];
+
+  const active =
+    typeof user.active_role === "string" &&
+    user.active_role.trim() !== ""
+      ? user.active_role.trim()
+      : null;
+
+  if (active) {
+    return active === "owner" ? ["owner", "admin"] : [active];
+  }
+
+  return Array.isArray(user.roles)
+    ? user.roles
+    : user.role
+      ? [user.role]
+      : [];
+}
+
 function userHasRole(user, role) {
   if (!user || typeof role !== "string" || !role.trim()) {
     return false;
   }
 
-  const roles =
-    Array.isArray(user.roles)
-      ? user.roles
-      : user.role
-        ? [user.role]
-        : [];
-
-  return roles.includes(role.trim());
+  return effectiveRoles(user).includes(role.trim());
 }
 
 function userHasAnyRole(user, roles) {
@@ -493,7 +533,8 @@ async function requireRole(
 async function createSession(
   request,
   env,
-  userId
+  userId,
+  activeRole = null
 ) {
   if (!env?.DB) {
     throw new Error("DB binding is missing.");
@@ -513,16 +554,18 @@ async function createSession(
         session_token_hash,
         expires_at,
         ip_address,
-        user_agent
+        user_agent,
+        active_role
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?)
     `)
     .bind(
       userId,
       tokenHash,
       expiresAt,
       getClientIp(request),
-      getUserAgent(request)
+      getUserAgent(request),
+      activeRole
     )
     .run();
 
@@ -618,6 +661,7 @@ export {
   SESSION_COOKIE,
   json,
   error,
+  effectiveRoles,
   getCookie,
   getCurrentUser,
   getUserRoles,

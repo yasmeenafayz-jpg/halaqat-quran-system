@@ -130,7 +130,8 @@ async function handleLogin(request, env) {
   const session = await createSession(
     request,
     env,
-    user.id
+    user.id,
+    roleAwareUser.active_role || null
   );
 
   await writeAudit(env, {
@@ -345,6 +346,89 @@ async function handleChangePassword(
   });
 }
 
+async function handleSwitchRole(request, env) {
+  const auth = await requireAuth(request, env);
+
+  if (!auth.ok) {
+    return auth.response;
+  }
+
+  let body;
+
+  try {
+    body = await request.json();
+  } catch {
+    return json(
+      {
+        success: false,
+        error: "INVALID_JSON",
+        message: "بيانات الطلب غير صحيحة.",
+      },
+      400
+    );
+  }
+
+  const role =
+    typeof body?.role === "string" ? body.role.trim() : "";
+
+  const userRoles = Array.isArray(auth.user.roles)
+    ? auth.user.roles
+    : [];
+
+  if (!role || !userRoles.includes(role)) {
+    return json(
+      {
+        success: false,
+        error: "INVALID_ROLE",
+        message: "هذا الدور غير مسند إلى حسابك.",
+      },
+      403
+    );
+  }
+
+  await env.DB
+    .prepare(`
+      UPDATE auth_sessions
+      SET active_role = ?
+      WHERE id = ?
+    `)
+    .bind(role, auth.user.session_id)
+    .run();
+
+  const updated = await attachRoleContext(
+    env.DB,
+    auth.user,
+    role
+  );
+
+  await writeAudit(env, {
+    userId: auth.user.id,
+    action: "role.switched",
+    entityType: "user",
+    entityId: auth.user.id,
+    details: {
+      from: auth.user.active_role || null,
+      to: role,
+    },
+    request,
+  });
+
+  return json({
+    success: true,
+    authenticated: true,
+    user: {
+      id: updated.id,
+      role: updated.role,
+      roles: updated.roles || [updated.role],
+      active_role: updated.active_role || updated.role,
+      full_name: updated.full_name,
+      phone: updated.phone,
+      email: updated.email,
+      status: updated.status,
+    },
+  });
+}
+
 async function handleLogout(request, env) {
   const user = await getCurrentUser(
     request,
@@ -456,6 +540,24 @@ export async function onRequest(context) {
       request,
       env
     );
+  }
+
+  if (action === "switch-role") {
+    if (request.method !== "POST") {
+      return json(
+        {
+          success: false,
+          error: "METHOD_NOT_ALLOWED",
+          message: "طريقة الطلب غير مسموحة.",
+        },
+        405,
+        {
+          Allow: "POST",
+        }
+      );
+    }
+
+    return handleSwitchRole(request, env);
   }
 
   if (action === "logout") {

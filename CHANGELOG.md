@@ -1,5 +1,52 @@
 # سجل التغييرات — الأوَّابين
 
+## 2026-12-15 (المرحلة الأولى من المواصفات الرسمية: الفجوات، الأدوار المتعددة، الجداول)
+
+### أُضيف
+
+- `docs/MASTER_GAPS.md`: خريطة فجوات شاملة للأقسام الـ23 في المواصفات،
+  بحالة كل بند والملفات والجداول والـAPI، وملخص بالأرقام (180 بندًا:
+  134 ✅، 45 🟡، 0 ⛔، 1 ❌).
+- `migrations/060_multi_role_active_session.sql`: عمود `active_role`
+  في `auth_sessions` مع فهرس، لتحديد صلاحيات الدور الحالي في الجلسة.
+- `functions/api/timetable.js`: ثلاثة مسارات:
+  - `GET /api/timetable?type=teacher-daily&date=`: جدول المعلمة اليومي
+    (المعلمة ترى نفسها فقط، والإدارة/المالكة ترى الجميع أو معلمة محددة)
+    من `sessions` و`schedule_series` مع أسماء الطالبات والإجازات المعتمدة.
+  - `GET /api/timetable?type=admin&date=`: جدول الإدارة (اجتماعات
+    `admin_meeting` + عبء المعلمات وأول/آخر موعد) للإدارة/المالكة فقط.
+  - `GET /api/timetable?type=weekly&start_date=`: جدول أسبوعي لكل
+    الحلقات مع المعلمة والطالبات والمواعيد من `schedule_series`
+    و`recurring_schedules`، ويعلّم الحلقات التي بلا مواعيد، ويُصفى
+    حسب الدور (المعلمة/الطالبة/ولي الأمر/الإدارة/المالكة؛ الكافلة 403).
+- `functions/api/reports.js`: تقرير الكافلة المحدود (`sponsorSafeReport`)
+  للمكفولة فقط عبر `sponsorship_beneficiaries` و`sponsorships.sponsor_user_id`،
+  دون هاتف/ميلاد/ولي أمر/مالية/ملاحظات المعلمة، و403 لغير المكفولة.
+- `src/app.js`: وحدة «الجداول» (`renderTimetableModule`) بتبويبات حسب
+  الدور، وواجهة تقرير المكفولة للكافلة، وأزرار تبديل الدور في الشريط
+  العلوي (`switchRole`) مع إعادة بناء التنقل واللوحة، وإخفاء صفحات
+  الكافلة غير المصرح بها من قائمة التنقل.
+- `scripts/phase1-smoke.mjs`: 64 فحصًا للمرحلة الأولى.
+
+### تغيّر
+
+- `functions/api/_auth.js` و`auth.js`: الجلسة تحمل `active_role`،
+  والمالكة تُعامل كإدارة كاملة مع حفظ `active_role = owner`،
+  وإجراء `POST /api/auth?action=switch-role` يتحقق من `user_roles`
+  ويسجل `role.switched` في `audit_logs`.
+- `_scope.js` و`_billing.js` و`dashboard.js` و`certificates.js` و`buddy.js`
+  و`wird.js`: اعتماد `active_role` في تحديد الصلاحيات والعزل.
+- `rolesOf`/`hasPermission`/`userHasRole`/`isPriceAdmin` تقرأ الدور الفعلي
+  للجلسة.
+
+### ملاحظات
+
+- لا نشر ولا Migration على الإنتاج. 060 مطبقة محليًا ومختبرة فقط.
+- الاختبارات: `phase1-smoke` 64/64، `api-smoke` 45/45،
+  `api-modules-smoke` 128/128، `price-admin-smoke` 44/44.
+- فحص متصفح فعلي للجداول وتبديل الدور وتقرير الكافلة.
+
+
 ## 2026-12-15 (إدارة الأسعار يدويًا وسجل تغيير الأسعار)
 
 ### أُضيف

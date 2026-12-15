@@ -34,8 +34,11 @@ functions/api/certificates.js      الشهادات والتحقق العلني
 functions/api/reports.js           تقرير الطالبة وتقرير المعلمات ولوحة الإدارة
 functions/api/buddy-recitation.js  التسميع اليومي مع الرفيقة والبديلة
 functions/api/weekly-recitation.js السرد الأسبوعي
-migrations/*.sql       مخطط D1 (59 ملفًا حتى الآن؛ 056–059 غير مطبقة على الإنتاج)
+functions/api/timetable.js         الجداول: المعلمة اليومي، جدول الإدارة، والأسبوعي للحلقات
+migrations/*.sql       مخطط D1 (60 ملفًا حتى الآن؛ 054–060 غير مطبقة على الإنتاج)
 scripts/api-smoke.mjs  اختبار API محلي
+scripts/phase1-smoke.mjs اختبار المرحلة الأولى (الأدوار المتعددة والجداول وتقرير الكافلة)
+docs/MASTER_GAPS.md    خريطة الفجوات للأقسام الـ23 في المواصفات
 docs/                  القرارات والحالة وتعليمات النشر
 ```
 
@@ -50,6 +53,7 @@ npm run dev -- --port 3000 --host 0.0.0.0                # واجهة مع proxy
 npx wrangler d1 migrations apply alawabin-db --local      # D1 محلية
 node scripts/api-smoke.mjs                                # اختبار API الأساسي
 node scripts/api-modules-smoke.mjs                        # اختبار الوحدات التسع
+node scripts/phase1-smoke.mjs                              # اختبار المرحلة الأولى (يحتاج تجهيز بيانات محلية مؤقتة)
 ./scripts/backup-d1.sh                                    # نسخة احتياطية (بموافقة فقط)
 ```
 
@@ -72,6 +76,12 @@ node scripts/api-modules-smoke.mjs                        # اختبار الو�
   الخمسة الأساسية. لا تبنِ عليه صلاحية جديدة.
 - المالكة تُعامل كإدارة كاملة في `functions/api/_auth.js`.
 - الكافلة تقرأ كفالاتها فقط، ويُقيَّد كل صف بـ`sponsor_user_id` في الكود.
+- `auth_sessions.active_role` (Migration 060) هو دور الجلسة الحالي؛
+  `POST /api/auth?action=switch-role` يبدّله بين أدوار المستخدم المسجلة
+  في `user_roles` دون حساب مكرر، و`rolesOf`/`hasPermission`/`userHasRole`
+  و`isPriceAdmin` تقرأ الدور الفعلي.
+- تقرير الكافلة عبر `/api/reports?type=student&student_id=` يعيد
+  `privacy: sponsor_limited` للمكفولة فقط، دون الهاتف/المالية/الملاحظات.
 
 ## قواعد الأمان
 

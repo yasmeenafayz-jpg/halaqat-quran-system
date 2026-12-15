@@ -23,8 +23,15 @@ const ENROLLMENT_STATUSES = [
 ];
 
 function rolesOf(user) {
-  const roles =
-    Array.isArray(user?.roles)
+  const active =
+    typeof user?.active_role === "string" &&
+    user.active_role.trim() !== ""
+      ? user.active_role.trim()
+      : null;
+
+  const roles = active
+    ? [active]
+    : Array.isArray(user?.roles)
       ? user.roles
       : user?.role
         ? [user.role]

@@ -548,11 +548,13 @@ export async function onRequestGet(context) {
       );
     }
 
-    if ((user.roles || []).includes("guardian")) {
+    const activeRole = user.active_role || user.role;
+
+    if (activeRole === "guardian") {
       payload.guardian = await guardianDashboard(db, user.id);
     }
 
-    if ((user.roles || []).includes("sponsor")) {
+    if (activeRole === "sponsor") {
       payload.sponsor = await sponsorDashboard(db, user.id);
     }
 

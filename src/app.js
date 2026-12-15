@@ -943,11 +943,49 @@ export class App {
     if (!el) return;
 
     const name = this.escape(this.user?.full_name || "المستخدم");
-    const role = this.escape(this.user?.role || "");
+    const roles = this.allRoles();
+    const active = this.user?.active_role || this.user?.role;
 
     el.innerHTML = `<strong>${name}</strong><small>${this.escape(
-      this.roleLabel(this.user?.role)
-    )}</small>`;
+      this.roleLabel(active)
+    )}</small>${
+      roles.length > 1
+        ? `<div class="role-switcher" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${roles
+            .map(
+              (role) =>
+                `<button type="button" class="secondary-button" data-switch-role="${this.escape(role)}" style="padding:3px 8px;font-size:11px;${role === active ? "border-color:#0e4a3a;font-weight:700;" : ""}">${this.escape(this.roleLabel(role))}</button>`
+            )
+            .join("")}</div>`
+        : ""
+    }`;
+
+    el.querySelectorAll("[data-switch-role]").forEach((button) => {
+      button.addEventListener("click", () => this.switchRole(button.dataset.switchRole));
+    });
+  }
+
+  async switchRole(role) {
+    if (!role || role === (this.user?.active_role || this.user?.role)) return;
+
+    try {
+      const response = await fetch("/api/auth?action=switch-role", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ role }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || data.error || "تعذر تبديل الدور.");
+      }
+      this.user = { ...this.user, ...data.user };
+      this.active = "dashboard";
+      this.updateUser();
+      this.refreshNavigation();
+      await this.renderDashboard();
+    } catch (error) {
+      window.alert(error?.message || "تعذر تبديل الدور.");
+    }
   }
 
   refreshNavigation() {
@@ -1534,6 +1572,7 @@ export class App {
       dashboard: ["لوحة التحكم", "نظرة عامة على الأكاديمية"],
       today: ["جدول اليوم", "الجلسات والمواعيد وفق الصلاحيات"],
       schedule: ["الجدول", "مركز الجدول والمواعيد والإجازات"],
+      timetable: ["الجداول", "جدول المعلمة اليومي وجدول الإدارة والجدول الأسبوعي للحلقات"],
       "individual-booking": ["الحجز الفردي", "احجز جلسة فردية وتابع طلباتك وحجوزاتك"],
       students: ["الطلاب", "إدارة ملفات الطلاب والمتابعة"],
       teachers: ["المعلمون", "إدارة فريق الأكاديمية"],
@@ -1671,6 +1710,11 @@ export class App {
 
       if (page === "schedule") {
         await this.renderScheduleCenter(info[0]);
+        return;
+      }
+
+      if (page === "timetable") {
+        await this.renderTimetableModule(info[0]);
         return;
       }
 
@@ -3681,6 +3725,28 @@ export class App {
     const content = this.root.querySelector("#module-live-content");
     if (!content) return;
 
+    if (this.hasRole("sponsor") && !this.isStaff()) {
+      let beneficiaries = [];
+      try {
+        const dash = await this.apiGet("/api/dashboard");
+        beneficiaries = dash?.sponsor?.beneficiaries || [];
+      } catch { beneficiaries = []; }
+
+      if (!beneficiaries.length) {
+        content.innerHTML = `<div class="empty-state"><h3>لا توجد طالبات مكفولات مرتبطات بحسابك</h3></div>`;
+        return;
+      }
+
+      content.innerHTML = `
+        <div class="section-heading"><div><span class="eyebrow">تقرير المكفولة</span><h3>${this.escape(title)}</h3><p>تقرير المتابعة التعليمية للطالبات المكفولات فقط، دون بيانات التواصل أو المالية الخاصة.</p></div></div>
+        <section class="content-card"><label>اختاري الطالبة المكفولة<select id="report-student">${beneficiaries.map((student) => `<option value="${this.escape(String(student.student_id))}">${this.escape(student.full_name || student.student_id)}</option>`).join("")}</select></label><button class="primary-button" id="report-open" type="button" style="margin-top:12px;">عرض التقرير</button></section>`;
+
+      content.querySelector("#report-open")?.addEventListener("click", () =>
+        this.renderStudentReportDetail(title, content.querySelector("#report-student")?.value)
+      );
+      return;
+    }
+
     let students = [];
 
     try {
@@ -3732,6 +3798,7 @@ export class App {
     const notes = report.teacher_notes || [];
     const finance = report.finance || {};
     const weak = report.weak_points || [];
+    const limited = report.privacy === "sponsor_limited";
 
     content.innerHTML = `
       ${this.r3PrintStyle()}
@@ -3743,7 +3810,7 @@ export class App {
         <article class="report-card"><div class="report-card-body"><span class="report-card-label">المعلمة</span><strong class="report-card-value">${this.escape(report.circle?.teacher_name || "—")}</strong></div></article>
         <article class="report-card"><div class="report-card-body"><span class="report-card-label">المسار</span><strong class="report-card-value">${this.escape(report.path?.path_name || "—")} ${this.escape(report.path?.level_name || "")}</strong></div></article>
         <article class="report-card"><div class="report-card-body"><span class="report-card-label">تاريخ الالتحاق</span><strong class="report-card-value">${this.escape(report.enrolled_on || "—")}</strong></div></article>
-        <article class="report-card"><div class="report-card-body"><span class="report-card-label">الرصيد</span><strong class="report-card-value">${Number(finance.balance || 0).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-body"><span class="report-card-label">الرصيد</span><strong class="report-card-value">${limited ? "—" : Number(finance.balance || 0).toFixed(2)}</strong></div></article>
         <article class="report-card"><div class="report-card-body"><span class="report-card-label">نسبة الحضور</span><strong class="report-card-value">${report.attendance?.rate ?? "—"}%</strong></div></article>
         <article class="report-card"><div class="report-card-body"><span class="report-card-label">السلسلة</span><strong class="report-card-value">${report.streak?.current_streak || 0} يوم</strong></div></article>
       </div>
@@ -3766,10 +3833,10 @@ export class App {
         <div class="dash-list">${tests.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.title)}</strong><small>${this.escape(row.test_type)} · ${this.escape(String(row.created_at || ""))}</small></div><span class="status-pill">${Number(row.score || 0)} / ${Number(row.max_score || 0)}</span></div>`).join("") || `<p class="muted">لا اختبارات.</p>`}</div>
       </section>
 
-      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>أوجه القصور والملاحظات والمالية</h3></div></div>
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>${limited ? "أوجه القصور" : "أوجه القصور والملاحظات والمالية"}</h3></div></div>
         ${weak.length ? `<div class="dash-list">${weak.map((item) => `<div class="dash-row"><strong style="color:#b3261e;">${this.escape(item)}</strong></div>`).join("")}</div>` : `<p class="muted">لا أوجه قصور.</p>`}
-        <div class="dash-list" style="margin-top:10px;">${notes.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.surah_name || row.activity_type)}</strong><small>${this.escape(row.teacher_note)}</small></div><span class="muted">${this.escape(String(row.recorded_at || ""))}</span></div>`).join("") || `<p class="muted">لا ملاحظات.</p>`}</div>
-        <p class="muted" style="margin-top:10px;">إجمالي المدفوع: ${Number(finance.paid_total || 0).toFixed(2)} · الرصيد: ${Number(finance.balance || 0).toFixed(2)}</p>
+        ${limited ? "" : `<div class="dash-list" style="margin-top:10px;">${notes.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.surah_name || row.activity_type)}</strong><small>${this.escape(row.teacher_note)}</small></div><span class="muted">${this.escape(String(row.recorded_at || ""))}</span></div>`).join("") || `<p class="muted">لا ملاحظات.</p>`}</div>
+        <p class="muted" style="margin-top:10px;">إجمالي المدفوع: ${Number(finance.paid_total || 0).toFixed(2)} · الرصيد: ${Number(finance.balance || 0).toFixed(2)}</p>`}
       </section>`;
 
     content.querySelector("#report-back")?.addEventListener("click", () => this.renderModule("student-report"));
@@ -7099,6 +7166,126 @@ export class App {
         button.disabled = false;
         button.textContent = "تحديد الكل كمقروء";
       }
+    });
+
+    await load();
+  }
+
+  async renderTimetableModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    const isAdmin = this.isStaff();
+    const isTeacher = this.hasRole("teacher");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+    const tabs = [];
+    if (isAdmin || isTeacher) tabs.push(["teacher-daily", isTeacher && !isAdmin ? "جدولي اليومي" : "جدول المعلمات اليومي"]);
+    if (isAdmin) tabs.push(["admin", "جدول الإدارة"]);
+    tabs.push(["weekly", "الجدول الأسبوعي للحلقات"]);
+
+    let currentType = tabs[0][0];
+    let currentDate = today;
+
+    content.innerHTML = `
+      <div class="section-heading">
+        <div><span class="eyebrow">الجداول</span><h3>${this.escape(title || "الجداول")}</h3><p>مواعيد حقيقية من الحلقات والجداول المسجلة في النظام.</p></div>
+      </div>
+      <div class="schedule-toolbar" style="margin-bottom:12px;">
+        <div class="schedule-toolbar-group">
+          <label><span>التاريخ</span><input id="tt-date" type="date" value="${today}"></label>
+          ${isAdmin || isTeacher ? `<button class="secondary-button" id="tt-open-schedule" type="button">إضافة جدول متكرر</button>` : ""}
+        </div>
+        <div class="schedule-view-buttons" role="tablist">
+          ${tabs.map(([type, label], index) => `<button type="button" data-tt-tab="${type}" class="${index === 0 ? "active" : ""}">${this.escape(label)}</button>`).join("")}
+        </div>
+      </div>
+      <div id="tt-summary" class="schedule-summary"></div>
+      <div id="tt-body"><div class="loading-state"><div class="loading-spinner"></div><h3>جاري تحميل الجداول...</h3></div></div>
+    `;
+
+    const dateInput = content.querySelector("#tt-date");
+    const summary = content.querySelector("#tt-summary");
+    const body = content.querySelector("#tt-body");
+
+    content.querySelector("#tt-open-schedule")?.addEventListener("click", () => this.renderModule("schedule"));
+
+    const slotRows = (slots) => (slots || []).map((slot) => `
+      <div class="dash-row">
+        <div>
+          <strong>${this.escape(slot.start_time || "—")} — ${this.escape(slot.end_time || "—")}</strong>
+          <small>${this.escape(slot.circle_name || slot.student_name || slot.title || "جلسة")}${slot.student_name ? ` · ${this.escape(slot.student_name)}` : ""}${(slot.student_names || []).length ? ` · الطالبات: ${this.escape((slot.student_names || []).join("، "))}` : ""}</small>
+        </div>
+        <span class="status-pill">${this.escape(slot.status || "scheduled")} · ${this.escape(slot.session_type || "")}</span>
+      </div>`).join("");
+
+    const load = async () => {
+      body.innerHTML = `<div class="loading-state"><div class="loading-spinner"></div><h3>جاري تحميل البيانات...</h3></div>`;
+      summary.innerHTML = "";
+
+      try {
+        if (currentType === "teacher-daily") {
+          const data = await this.apiGet(`/api/timetable?type=teacher-daily&date=${encodeURIComponent(currentDate)}`);
+          const teachers = data?.teachers || [];
+          summary.innerHTML = `<div><span>التاريخ</span><strong>${this.escape(data?.weekday || "")} ${this.escape(currentDate)}</strong></div><div><span>المعلمات</span><strong>${teachers.length}</strong></div><div><span>المواعيد</span><strong>${Number(data?.count || 0)}</strong></div>`;
+          body.innerHTML = teachers.length ? teachers.map((teacher) => `
+            <section class="content-card" style="margin-top:12px;">
+              <div class="section-heading"><div><span class="eyebrow">جدول المعلمة</span><h4>${this.escape(teacher.teacher_name)}</h4></div><span class="status-pill">${teacher.slot_count} موعد${teacher.on_leave ? " · إجازة معتمدة" : ""}</span></div>
+              <div class="dash-list">${slotRows(teacher.slots) || `<p class="muted">لا توجد مواعيد لهذه المعلمة في هذا اليوم.</p>`}</div>
+            </section>`).join("") : `<div class="empty-state"><h3>لا توجد معلمات</h3></div>`;
+          return;
+        }
+
+        if (currentType === "admin") {
+          const data = await this.apiGet(`/api/timetable?type=admin&date=${encodeURIComponent(currentDate)}`);
+          const meetings = data?.meetings || [];
+          const teachers = data?.teachers || [];
+          summary.innerHTML = `<div><span>التاريخ</span><strong>${this.escape(data?.weekday || "")} ${this.escape(currentDate)}</strong></div><div><span>اجتماعات الإدارة</span><strong>${meetings.length}</strong></div><div><span>مواعيد المعلمات</span><strong>${Number(data?.total_day_sessions || 0)}</strong></div>`;
+          body.innerHTML = `
+            <section class="content-card">
+              <div class="section-heading"><div><span class="eyebrow">الإدارة</span><h4>جدول الإدارة والاجتماعات</h4></div><span class="status-pill">${meetings.length}</span></div>
+              <div class="dash-list">${slotRows(meetings) || `<p class="muted">لا توجد اجتماعات إدارة في هذا اليوم. يمكن إنشاء جلسة نوعها «اجتماع إدارة» من مركز الجدول.</p>`}</div>
+            </section>
+            <section class="content-card" style="margin-top:12px;">
+              <div class="section-heading"><div><span class="eyebrow">عبء المعلمات</span><h4>مواعيد المعلمات في اليوم</h4></div></div>
+              <div class="dash-list">${teachers.map((teacher) => `<div class="dash-row"><div><strong>${this.escape(teacher.teacher_name)}</strong><small>${teacher.first_time ? `أول موعد ${this.escape(teacher.first_time)} — آخر موعد ${this.escape(teacher.last_time || "")}` : "لا مواعيد"}</small></div><span class="status-pill">${teacher.slot_count} موعد</span></div>`).join("") || `<p class="muted">لا توجد معلمات.</p>`}</div>
+            </section>`;
+          return;
+        }
+
+        const data = await this.apiGet(`/api/timetable?type=weekly&start_date=${encodeURIComponent(currentDate)}`);
+        const circles = data?.circles || [];
+        summary.innerHTML = `<div><span>الأسبوع</span><strong>${this.escape(data?.week_start || "")} → ${this.escape(data?.week_end || "")}</strong></div><div><span>الحلقات</span><strong>${circles.length}</strong></div>`;
+        body.innerHTML = circles.length ? circles.map((circle) => {
+          const dayMap = {};
+          (circle.slots || []).forEach((slot) => {
+            (dayMap[slot.weekday] = dayMap[slot.weekday] || []).push(slot);
+          });
+          const scheduleHtml = (circle.slots || []).length
+            ? (data.days || []).filter((day) => dayMap[day.weekday]).map((day) => `<div class="dash-row"><strong style="min-width:85px;">${this.escape(day.weekday_name)}</strong><div style="display:flex;gap:6px;flex-wrap:wrap;">${dayMap[day.weekday].map((slot) => `<span class="status-pill">${this.escape(slot.start_time)} — ${this.escape(slot.end_time)}</span>`).join("")}</div></div>`).join("")
+            : `<p class="muted">لم يُحدد موعد لهذه الحلقة بعد. أضيفي جدولًا متكررًا من مركز الجدول.</p>`;
+          return `<section class="content-card" style="margin-top:12px;">
+            <div class="section-heading"><div><span class="eyebrow">${circle.circle_type === "individual" ? "فردية" : "جماعية"}</span><h4>${this.escape(circle.name)}</h4><p>المعلمة: ${this.escape(circle.teacher_name || "غير مسندة")}${circle.package_name ? ` · الباقة: ${this.escape(circle.package_name)}` : ""}</p></div><span class="status-pill">${circle.student_count} طالبة · ${(circle.slots || []).length} موعد</span></div>
+            <div class="dash-list"><div class="dash-row"><strong style="min-width:85px;">الطالبات</strong><span class="muted">${(circle.students || []).map((student) => this.escape(student.full_name)).join("، ") || "لا توجد طالبات مسجلات"}</span></div></div>
+            <div class="dash-list" style="margin-top:8px;">${scheduleHtml}</div>
+          </section>`;
+        }).join("") : `<div class="empty-state"><h3>لا توجد حلقات</h3><p>لا توجد حلقات مسجلة ضمن نطاق حسابك.</p></div>`;
+      } catch (error) {
+        body.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الجداول</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    content.querySelectorAll("[data-tt-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        currentType = button.dataset.ttTab;
+        content.querySelectorAll("[data-tt-tab]").forEach((item) => item.classList.toggle("active", item === button));
+        load();
+      });
+    });
+
+    dateInput?.addEventListener("change", () => {
+      currentDate = dateInput.value || today;
+      load();
     });
 
     await load();
@@ -16578,14 +16765,20 @@ export class App {
      Roles, navigation and public pages
   ======================================================= */
 
-  myRoles() {
+  allRoles() {
     const roles = Array.isArray(this.user?.roles)
       ? this.user.roles
       : this.user?.role
         ? [this.user.role]
         : [];
 
-    return roles.filter(Boolean);
+    return [...new Set(roles.filter(Boolean))];
+  }
+
+  myRoles() {
+    const active = this.user?.active_role;
+    if (active) return [active];
+    return this.allRoles();
   }
 
   isStaff() {
@@ -16668,6 +16861,7 @@ export class App {
       ["dashboard", "لوحة التحكم", "نظرة عامة", true],
       ["today", "جدول اليوم", "الجلسات والمواعيد", true],
       ["schedule", "الجدول", "مركز الجدول والمواعيد", true],
+      ["timetable", "الجداول", "اليومي والأسبوعي وجدول الإدارة", this.isStaff() || this.hasRole("teacher") || this.hasRole("student") || this.hasRole("guardian")],
       ["individual-booking", "الحجز الفردي", "احجز جلسة فردية", this.hasRole("student")],
       ["admissions", "طلبات الالتحاق", "مراجعة وقبول الطلبات", staff],
       ["students", "الطالبات", "إدارة ملفات الطالبات", staff || this.hasRole("teacher")],
@@ -16689,7 +16883,7 @@ export class App {
       ["wallet", "المحفظة والرسوم", "الرصيد والأسعار", true],
       ["referrals", "الإحالات", "كود الخصم والمكافأة", true],
       ["certificates", "الشهادات", "شهادات الإتمام والتحقق", true],
-      ["student-report", "تقرير طالبة", "ملف شامل وPDF", staff || this.hasRole("student") || this.hasRole("guardian")],
+      ["student-report", "تقرير طالبة", "ملف شامل وPDF", staff || this.hasRole("student") || this.hasRole("guardian") || this.hasRole("sponsor")],
       ["teacher-report", "تقرير المعلمات", "الالتزام والمستحقات", staff],
       ["admin-insights", "لوحة الإدارة", "اليوم ويحتاج تصرفًا", staff],
       ["buddy-recitation", "التسميع مع الرفيقة", "تم أو لم يتم", true],
@@ -16705,8 +16899,23 @@ export class App {
       ["settings", "الإعدادات", "إدارة الأكاديمية", staff],
     ];
 
+    const sponsorOnly =
+      this.hasRole("sponsor") &&
+      !staff &&
+      !this.hasRole("teacher") &&
+      !this.hasRole("student") &&
+      !this.hasRole("guardian");
+
+    const sponsorPages = new Set([
+      "dashboard",
+      "student-report",
+      "notifications",
+      "documents",
+      "certificates",
+    ]);
+
     return items
-      .filter((item) => item[3])
+      .filter((item) => item[3] && (!sponsorOnly || sponsorPages.has(item[0])))
       .map((item) => this.nav(item[0], item[1], item[2]))
       .join("");
   }

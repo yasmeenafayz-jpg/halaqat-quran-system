@@ -12,7 +12,7 @@ npx wrangler d1 migrations list alawabin-db --remote
 ```
 
 المتوقع: شجرة نظيفة، وآخر التزام هو التزام هذه الجولة، وقائمة
-Migrations تُظهر 054 و055 بصفتها غير مطبقة.
+Migrations تُظهر 054–060 بصفتها غير مطبقة.
 
 ## 1) نسخة احتياطية (قراءة فقط)
 
@@ -23,7 +23,7 @@ ls -lh backups/
 
 احفظي الملف خارج الخادم. لا تُكملي إن كان الملف فارغًا.
 
-## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059
+## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060
 
 ```bash
 npx wrangler d1 migrations apply alawabin-db --remote
@@ -41,6 +41,8 @@ npx wrangler d1 migrations apply alawabin-db --remote
 - **058**: جدول تقييم الطالبات وأولياء الأمور للمعلمة. جدول جديد فقط.
 - **059**: جدول `price_history` لتسجيل كل تغيير في الأسعار (من عدّل، ومتى،
   والقيمة القديمة والجديدة). جدول جديد فقط، ولا يلمس أي بيانات قائمة.
+- **060**: عمود `active_role` في `auth_sessions` مع فهرس، لتعدد الأدوار
+  والانتقال بينها في الجلسة نفسها. عمود جديد فقط، لا يعدل بيانات قائمة.
 
 إن ظهر خطأ: توقّفي، لا تعيدي المحاولة، وأرسلي نص الخطأ.
 
@@ -49,6 +51,9 @@ npx wrangler d1 migrations apply alawabin-db --remote
 ```bash
 npx wrangler d1 execute alawabin-db --remote \
   --command "SELECT name FROM sqlite_master WHERE name IN ('password_reset_codes','user_roles','role_permissions','daily_activity_logs','student_streaks','student_streak_badges','student_wallets','wallet_transactions','referral_codes','weekly_recitations','teacher_feedback','price_history')"
+
+npx wrangler d1 execute alawabin-db --remote \
+  --command "SELECT name FROM pragma_table_info('auth_sessions') WHERE name = 'active_role'"
 ```
 
 ## 4) بناء الواجهة ثم النشر
@@ -81,6 +86,10 @@ SELECT id, 'sponsor', 1 FROM users WHERE phone = 'رقم هاتف الكافلة
 8. «غرفة الحلقة»: المعلمة تفتح، والطالبة تدخل، ويظهر الصوت والصورة.
 9. «سلسلة الإنجاز» تعرض مهام اليوم.
 10. تقرير المالية وتصدير CSV.
+11. «الجداول»: المالكة/الإدارة ترى جدول المعلمات اليومي وجدول الإدارة والجدول الأسبوعي للحلقات.
+12. حساب معلمة: ترى جدولها اليومي فقط والجدول الأسبوعي لحلقاتها.
+13. حساب كافلة: ترى لوحة الكفالة وتقرير المكفولة دون بيانات خاصة (الهاتف/المالية/الملاحظات).
+14. حساب متعدد الأدوار (إن وُجد): أزرار تبديل الدور تعمل وتحدّث الصلاحيات والصفحات.
 
 ## 7) للرجوع عند الحاجة
 

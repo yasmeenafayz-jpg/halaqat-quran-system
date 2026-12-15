@@ -7,11 +7,14 @@
 export const PRICE_NOT_SET_MESSAGE = "السعر غير محدد، تحدده الإدارة";
 
 export function isPriceAdmin(user) {
-  const roles = Array.isArray(user?.roles)
-    ? user.roles
-    : user?.role
-      ? [user.role]
-      : [];
+  const roles =
+    typeof user?.active_role === "string" && user.active_role.trim() !== ""
+      ? [user.active_role.trim()]
+      : Array.isArray(user?.roles)
+        ? user.roles
+        : user?.role
+          ? [user.role]
+          : [];
 
   return roles.includes("admin") || roles.includes("owner");
 }

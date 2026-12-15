@@ -189,9 +189,9 @@ export async function onRequestPost({ request, env }) {
 
   if (!auth.ok) return auth.response;
 
-  const roles = Array.isArray(auth.user.roles) ? auth.user.roles : [auth.user.role];
+  const activeRole = auth.user.active_role || auth.user.role;
 
-  if (!roles.some((role) => ["admin", "owner", "supervisor", "teacher"].includes(role))) {
+  if (!["admin", "owner", "supervisor", "teacher"].includes(activeRole)) {
     return errorResponse("FORBIDDEN", 403);
   }
 

@@ -74,7 +74,12 @@ export async function onRequestGet({ request, env }) {
    * sponsor                -> the circles of the students she sponsors
    * any other role         -> nothing
    */
-  const roles = Array.isArray(u.roles) && u.roles.length ? u.roles : [u.role];
+  const roles =
+    typeof u.active_role === "string" && u.active_role.trim() !== ""
+      ? [u.active_role.trim()]
+      : Array.isArray(u.roles) && u.roles.length
+        ? u.roles
+        : [u.role];
   const isManager =
     roles.includes("admin") ||
     roles.includes("supervisor") ||
