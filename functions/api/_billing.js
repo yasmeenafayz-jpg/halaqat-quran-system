@@ -4,6 +4,18 @@
 // Prices come from settings and teacher_rates only.
 // =========================================================
 
+export const PRICE_NOT_SET_MESSAGE = "السعر غير محدد، تحدده الإدارة";
+
+export function isPriceAdmin(user) {
+  const roles = Array.isArray(user?.roles)
+    ? user.roles
+    : user?.role
+      ? [user.role]
+      : [];
+
+  return roles.includes("admin") || roles.includes("owner");
+}
+
 export async function settingValue(db, key, fallback = "0") {
   const row = await db
     .prepare(`SELECT value FROM settings WHERE key = ?1 LIMIT 1`)
@@ -18,6 +30,70 @@ export async function settingNumber(db, key, fallback = 0) {
   return Number.isFinite(value) ? value : fallback;
 }
 
+/**
+ * Returns a positive price from settings, or null when the admin
+ * has not set it. A missing key, an empty value or zero all mean
+ * "not set". Callers must stop the operation, not use zero.
+ */
+export async function settingPrice(db, key) {
+  const row = await db
+    .prepare(`SELECT value FROM settings WHERE key = ?1 LIMIT 1`)
+    .bind(key)
+    .first();
+
+  const raw = String(row?.value ?? "").trim();
+
+  if (raw === "") return null;
+
+  const value = Number(raw);
+
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Saves one price change in price_history. Skips when the value
+ * did not change. Keeps the old value, the new value, who changed
+ * it and when.
+ */
+export async function recordPriceChange(
+  db,
+  { key, itemType = "setting", itemId = null, label = null, oldValue = null, newValue = null, userId = null }
+) {
+  const normalize = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+
+  const oldNumber = normalize(oldValue);
+  const newNumber = normalize(newValue);
+
+  if (oldNumber === newNumber) return false;
+
+  await db
+    .prepare(`
+      INSERT INTO price_history
+        (price_key, item_type, item_id, label, old_value, new_value, changed_by)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+    `)
+    .bind(
+      String(key),
+      itemType,
+      itemId === null || itemId === undefined ? null : String(itemId),
+      label,
+      oldNumber,
+      newNumber,
+      userId ?? null
+    )
+    .run();
+
+  return true;
+}
+
+/**
+ * Returns the teacher hour rate, or the academy hour price.
+ * Returns null when neither is set. Zero is never a price.
+ */
 export async function teacherHourRate(db, teacherId) {
   if (teacherId) {
     const row = await db
@@ -25,12 +101,14 @@ export async function teacherHourRate(db, teacherId) {
       .bind(teacherId)
       .first();
 
-    if (row?.hour_rate !== null && row?.hour_rate !== undefined) {
-      return Number(row.hour_rate);
+    const own = Number(row?.hour_rate);
+
+    if (row?.hour_rate !== null && row?.hour_rate !== undefined && Number.isFinite(own) && own > 0) {
+      return own;
     }
   }
 
-  return settingNumber(db, "fee.individual_hour", 0);
+  return settingPrice(db, "fee.individual_hour");
 }
 
 export async function ensureWallet(db, studentId) {
@@ -177,7 +255,12 @@ export async function chargeIndividualSession(db, sessionId, userId = null) {
   const rate = await teacherHourRate(db, session.teacher_id);
 
   if (!(rate > 0)) {
-    return { charged: false, reason: "NO_HOUR_PRICE" };
+    return {
+      charged: false,
+      reason: "PRICE_NOT_SET",
+      error: "PRICE_NOT_SET",
+      message: PRICE_NOT_SET_MESSAGE,
+    };
   }
 
   const minutes = sessionMinutes(session.start_time, session.end_time);

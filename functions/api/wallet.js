@@ -29,7 +29,12 @@ import {
   ensureWallet,
   chargeIndividualSession,
   settingNumber,
+  settingPrice,
+  settingValue,
   teacherHourRate,
+  recordPriceChange,
+  isPriceAdmin,
+  PRICE_NOT_SET_MESSAGE,
 } from "./_billing.js";
 
 function errorResponse(code, status = 400) {
@@ -42,8 +47,8 @@ function money(value) {
 }
 
 async function pricingPayload(db) {
-  const subscription = await settingNumber(db, "fee.subscription_amount", 0);
-  const hour = await settingNumber(db, "fee.individual_hour", 0);
+  const subscription = await settingPrice(db, "fee.subscription_amount");
+  const hour = await settingPrice(db, "fee.individual_hour");
   const threshold = await settingNumber(db, "fee.low_balance_threshold", 0);
 
   const rates = await db
@@ -64,12 +69,54 @@ async function pricingPayload(db) {
     `)
     .all();
 
+  const packages = await db
+    .prepare(`
+      SELECT id, name, package_type, price, currency, status
+      FROM packages
+      ORDER BY id DESC
+    `)
+    .all();
+
+  const offerings = await db
+    .prepare(`
+      SELECT id, name, price, currency, duration_minutes, status
+      FROM individual_session_offerings
+      ORDER BY id
+    `)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const history = await db
+    .prepare(`
+      SELECT ph.id, ph.price_key, ph.item_type, ph.item_id, ph.label,
+             ph.old_value, ph.new_value, ph.changed_at, ph.changed_by,
+             u.full_name AS changed_by_name
+      FROM price_history ph
+      LEFT JOIN users u ON u.id = ph.changed_by
+      ORDER BY ph.changed_at DESC, ph.id DESC
+      LIMIT 100
+    `)
+    .all()
+    .catch(() => ({ results: [] }));
+
   return {
     subscription_amount: subscription,
     individual_hour: hour,
     low_balance_threshold: threshold,
-    teacher_rates: rates?.results || [],
+    teacher_rates: (rates?.results || []).map((row) => ({
+      ...row,
+      hour_rate: Number(row.hour_rate) > 0 ? Number(row.hour_rate) : null,
+    })),
     teachers: teachers?.results || [],
+    packages: (packages?.results || []).map((row) => ({
+      ...row,
+      price: Number(row.price) > 0 ? Number(row.price) : null,
+    })),
+    offerings: (offerings?.results || []).map((row) => ({
+      ...row,
+      price: Number(row.price) > 0 ? Number(row.price) : null,
+    })),
+    history: history?.results || [],
   };
 }
 
@@ -131,7 +178,7 @@ async function walletPayload(db, studentId) {
 
   const rate = circle?.teacher_id
     ? await teacherHourRate(db, circle.teacher_id)
-    : await settingNumber(db, "fee.individual_hour", 0);
+    : await settingPrice(db, "fee.individual_hour");
 
   return {
     student,
@@ -142,8 +189,8 @@ async function walletPayload(db, studentId) {
       low_balance_threshold: threshold,
     },
     circle: circle || null,
-    hour_rate: money(rate),
-    subscription_amount: await settingNumber(db, "fee.subscription_amount", 0),
+    hour_rate: rate === null ? null : money(rate),
+    subscription_amount: await settingPrice(db, "fee.subscription_amount"),
     transactions: transactions?.results || [],
     prepaid: prepaid?.results || [],
   };
@@ -230,21 +277,31 @@ export async function onRequestPost({ request, env }) {
   const action = String(body.action || "").trim();
 
   if (action === "pricing") {
-    if (!hasGlobalScope(auth.user)) return errorResponse("FORBIDDEN", 403);
+    if (!isPriceAdmin(auth.user)) return errorResponse("FORBIDDEN", 403);
 
-    const rows = [
-      ["fee.subscription_amount", body.subscription_amount],
-      ["fee.individual_hour", body.individual_hour],
-      ["fee.low_balance_threshold", body.low_balance_threshold],
-    ];
+    const changes = [];
 
-    for (const [key, value] of rows) {
-      if (value === undefined || value === null || value === "") continue;
+    const saveSetting = async (key, label, rawValue, allowZero) => {
+      if (rawValue === undefined) return;
 
-      const number = Number(value);
-      if (!Number.isFinite(number) || number < 0) {
-        return errorResponse("INVALID_PRICE");
+      let value = null;
+
+      if (rawValue !== null && String(rawValue).trim() !== "") {
+        const number = Number(rawValue);
+        if (!Number.isFinite(number) || number < 0) throw new Error("INVALID_PRICE");
+        value = allowZero ? number : number > 0 ? number : null;
       }
+
+      const oldNumber = Number(await settingValue(db, key, allowZero ? "0" : ""));
+      const oldValue = Number.isFinite(oldNumber)
+        ? allowZero
+          ? oldNumber
+          : oldNumber > 0
+            ? oldNumber
+            : null
+        : allowZero
+          ? 0
+          : null;
 
       await db
         .prepare(`
@@ -254,36 +311,164 @@ export async function onRequestPost({ request, env }) {
             value = excluded.value,
             updated_at = CURRENT_TIMESTAMP
         `)
-        .bind(key, String(number))
+        .bind(key, value === null ? "" : String(value))
         .run();
-    }
 
-    const rates = Array.isArray(body.teacher_rates) ? body.teacher_rates : [];
+      if (
+        await recordPriceChange(db, {
+          key,
+          itemType: "setting",
+          label,
+          oldValue,
+          newValue: value,
+          userId: auth.user.id,
+        })
+      ) {
+        changes.push({ key, old: oldValue, new: value });
+      }
+    };
 
-    for (const rate of rates) {
-      const teacherId = Number(rate.teacher_id);
-      if (!Number.isInteger(teacherId) || teacherId <= 0) continue;
+    const parsePrice = (rawValue) => {
+      if (rawValue === null || rawValue === undefined || String(rawValue).trim() === "") return null;
+      const number = Number(rawValue);
+      if (!Number.isFinite(number) || number < 0) throw new Error("INVALID_PRICE");
+      return number > 0 ? number : null;
+    };
 
-      const hourRate = rate.hour_rate === null || rate.hour_rate === "" ? null : Number(rate.hour_rate);
-      const share = rate.share_percent === undefined ? 50 : Number(rate.share_percent);
+    try {
+      await saveSetting("fee.subscription_amount", "سعر الاشتراك المقدم", body.subscription_amount, false);
+      await saveSetting("fee.individual_hour", "سعر ساعة الحلقة الفردية", body.individual_hour, false);
+      await saveSetting("fee.low_balance_threshold", "حد تنبيه الرصيد المنخفض", body.low_balance_threshold, true);
 
-      await db
-        .prepare(`
-          INSERT INTO teacher_rates (teacher_id, hour_rate, share_percent, updated_by)
-          VALUES (?1, ?2, ?3, ?4)
-          ON CONFLICT(teacher_id) DO UPDATE SET
-            hour_rate = excluded.hour_rate,
-            share_percent = excluded.share_percent,
-            updated_by = excluded.updated_by,
-            updated_at = CURRENT_TIMESTAMP
-        `)
-        .bind(
-          teacherId,
-          Number.isFinite(hourRate) ? hourRate : null,
-          Number.isFinite(share) ? Math.min(Math.max(share, 0), 100) : 50,
-          auth.user.id
-        )
-        .run();
+      const rates = Array.isArray(body.teacher_rates) ? body.teacher_rates : [];
+
+      for (const rate of rates) {
+        const teacherId = Number(rate.teacher_id);
+        if (!Number.isInteger(teacherId) || teacherId <= 0) continue;
+
+        const hourRate = parsePrice(rate.hour_rate);
+        const teacher = await db
+          .prepare(`SELECT full_name FROM teachers WHERE id = ?1 LIMIT 1`)
+          .bind(teacherId)
+          .first();
+
+        if (!teacher) continue;
+
+        const share = rate.share_percent === undefined ? 50 : Number(rate.share_percent);
+        const oldRow = await db
+          .prepare(`SELECT hour_rate FROM teacher_rates WHERE teacher_id = ?1 LIMIT 1`)
+          .bind(teacherId)
+          .first();
+        const oldRateRaw = oldRow ? Number(oldRow.hour_rate) : null;
+        const oldRate = Number.isFinite(oldRateRaw) && oldRateRaw > 0 ? oldRateRaw : null;
+
+        await db
+          .prepare(`
+            INSERT INTO teacher_rates (teacher_id, hour_rate, share_percent, updated_by)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(teacher_id) DO UPDATE SET
+              hour_rate = excluded.hour_rate,
+              share_percent = excluded.share_percent,
+              updated_by = excluded.updated_by,
+              updated_at = CURRENT_TIMESTAMP
+          `)
+          .bind(
+            teacherId,
+            hourRate,
+            Number.isFinite(share) ? Math.min(Math.max(share, 0), 100) : 50,
+            auth.user.id
+          )
+          .run();
+
+        if (
+          await recordPriceChange(db, {
+            key: `teacher_rate:${teacherId}`,
+            itemType: "teacher_rate",
+            itemId: teacherId,
+            label: `سعر ساعة المعلمة — ${teacher.full_name}`,
+            oldValue: oldRate,
+            newValue: hourRate,
+            userId: auth.user.id,
+          })
+        ) {
+          changes.push({ key: `teacher_rate:${teacherId}`, old: oldRate, new: hourRate });
+        }
+      }
+
+      const packages = Array.isArray(body.packages) ? body.packages : [];
+
+      for (const item of packages) {
+        const id = Number(item.id);
+        if (!Number.isInteger(id) || id <= 0) continue;
+
+        const current = await db
+          .prepare(`SELECT id, name, price FROM packages WHERE id = ?1 LIMIT 1`)
+          .bind(id)
+          .first();
+
+        if (!current) continue;
+
+        const price = parsePrice(item.price);
+        const oldPrice = Number(current.price) > 0 ? Number(current.price) : null;
+
+        await db
+          .prepare(`UPDATE packages SET price = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?1`)
+          .bind(id, price ?? 0)
+          .run();
+
+        if (
+          await recordPriceChange(db, {
+            key: `package:${id}`,
+            itemType: "package",
+            itemId: id,
+            label: `سعر الباقة — ${current.name}`,
+            oldValue: oldPrice,
+            newValue: price,
+            userId: auth.user.id,
+          })
+        ) {
+          changes.push({ key: `package:${id}`, old: oldPrice, new: price });
+        }
+      }
+
+      const offerings = Array.isArray(body.offerings) ? body.offerings : [];
+
+      for (const item of offerings) {
+        const id = Number(item.id);
+        if (!Number.isInteger(id) || id <= 0) continue;
+
+        const current = await db
+          .prepare(`SELECT id, name, price FROM individual_session_offerings WHERE id = ?1 LIMIT 1`)
+          .bind(id)
+          .first();
+
+        if (!current) continue;
+
+        const price = parsePrice(item.price);
+        const oldPrice = Number(current.price) > 0 ? Number(current.price) : null;
+
+        await db
+          .prepare(`UPDATE individual_session_offerings SET price = ?2, updated_at = ?3 WHERE id = ?1`)
+          .bind(id, price ?? 0, new Date().toISOString())
+          .run();
+
+        if (
+          await recordPriceChange(db, {
+            key: `offering:${id}`,
+            itemType: "offering",
+            itemId: id,
+            label: `سعر الجلسة — ${current.name}`,
+            oldValue: oldPrice,
+            newValue: price,
+            userId: auth.user.id,
+          })
+        ) {
+          changes.push({ key: `offering:${id}`, old: oldPrice, new: price });
+        }
+      }
+    } catch (error) {
+      if (error?.message === "INVALID_PRICE") return errorResponse("INVALID_PRICE", 400);
+      throw error;
     }
 
     await writeAudit(env, {
@@ -291,7 +476,7 @@ export async function onRequestPost({ request, env }) {
       action: "wallet.pricing_updated",
       entityType: "settings",
       entityId: null,
-      details: { keys: rows.map(([key]) => key), rates: rates.length },
+      details: { changes },
       request,
     });
 
@@ -386,6 +571,18 @@ export async function onRequestPost({ request, env }) {
     }
 
     const result = await chargeIndividualSession(db, sessionId, auth.user.id);
+
+    if (!result.charged && result.reason === "PRICE_NOT_SET") {
+      return json(
+        {
+          success: false,
+          error: "PRICE_NOT_SET",
+          message: PRICE_NOT_SET_MESSAGE,
+          ...result,
+        },
+        400
+      );
+    }
 
     return json({ success: true, ...result });
   }

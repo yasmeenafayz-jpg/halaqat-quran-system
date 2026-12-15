@@ -1,4 +1,5 @@
 import { json, requireAuth } from "./_auth.js";
+import { isPriceAdmin, recordPriceChange } from "./_billing.js";
 
 export async function onRequestGet({ request, env }) {
   const auth = await requireAuth(request, env);
@@ -20,7 +21,7 @@ export async function onRequestPost({ request, env }) {
   const auth = await requireAuth(request, env);
   if (!auth.ok) return auth.response;
 
-  if (!["admin", "supervisor"].includes(auth.user.role)) {
+  if (!isPriceAdmin(auth.user)) {
     return json({ success: false, error: "FORBIDDEN" }, 403);
   }
 
@@ -120,9 +121,23 @@ export async function onRequestPost({ request, env }) {
     trialDays
   ).run();
 
+  const newId = result.meta?.last_row_id || null;
+
+  if (newId && price > 0) {
+    await recordPriceChange(env.DB, {
+      key: `package:${newId}`,
+      itemType: "package",
+      itemId: newId,
+      label: `سعر الباقة — ${name}`,
+      oldValue: null,
+      newValue: price,
+      userId: auth.user.id,
+    });
+  }
+
   return json({
     success: true,
-    id: result.meta?.last_row_id || null
+    id: newId
   }, 201);
 }
 
@@ -130,7 +145,7 @@ export async function onRequestPut({ request, env }) {
   const auth = await requireAuth(request, env);
   if (!auth.ok) return auth.response;
 
-  if (!["admin", "supervisor"].includes(auth.user.role)) {
+  if (!isPriceAdmin(auth.user)) {
     return json({ success: false, error: "FORBIDDEN" }, 403);
   }
 
@@ -198,6 +213,10 @@ export async function onRequestPut({ request, env }) {
   const rules =
     body.rules == null ? null : String(body.rules);
 
+  const current = await env.DB.prepare(`
+    SELECT id, name, price FROM packages WHERE id = ?
+  `).bind(id).first();
+
   const result = await env.DB.prepare(`
     UPDATE packages
     SET
@@ -225,6 +244,21 @@ export async function onRequestPut({ request, env }) {
     id
   ).run();
 
+  if (current) {
+    const oldPrice = Number(current.price) > 0 ? Number(current.price) : null;
+    const newPrice = price > 0 ? price : null;
+
+    await recordPriceChange(env.DB, {
+      key: `package:${id}`,
+      itemType: "package",
+      itemId: id,
+      label: `سعر الباقة — ${name}`,
+      oldValue: oldPrice,
+      newValue: newPrice,
+      userId: auth.user.id,
+    });
+  }
+
   return json({
     success: true,
     changed: result.meta?.changes || 0
@@ -235,7 +269,7 @@ export async function onRequestPatch({ request, env }) {
   const auth = await requireAuth(request, env);
   if (!auth.ok) return auth.response;
 
-  if (!["admin", "supervisor"].includes(auth.user.role)) {
+  if (!isPriceAdmin(auth.user)) {
     return json({ success: false, error: "FORBIDDEN" }, 403);
   }
 

@@ -27,14 +27,14 @@ functions/api/_scope.js نطاق البيانات حسب الدور
 functions/api/teacher-assistant.js مساعد المعلمة
 functions/api/circle-room.js       فصل الحلقة (Jitsi + حضور تلقائي)
 functions/api/streak.js            السلسلة والشارات وأوجه القصور
-functions/api/wallet.js            المحفظة والاشتراك المقدم والأسعار
+functions/api/wallet.js            المحفظة والاشتراك المقدم والأسعار وسجل تغيير الأسعار
 functions/api/_billing.js          حركة الرصيد وخصم الحصة الفردية بالوقت
 functions/api/referrals.js         أكواد الإحالة والخصومات
 functions/api/certificates.js      الشهادات والتحقق العلني
 functions/api/reports.js           تقرير الطالبة وتقرير المعلمات ولوحة الإدارة
 functions/api/buddy-recitation.js  التسميع اليومي مع الرفيقة والبديلة
 functions/api/weekly-recitation.js السرد الأسبوعي
-migrations/*.sql       مخطط D1 (58 ملفًا حتى الآن؛ 056–058 غير مطبقة على الإنتاج)
+migrations/*.sql       مخطط D1 (59 ملفًا حتى الآن؛ 056–059 غير مطبقة على الإنتاج)
 scripts/api-smoke.mjs  اختبار API محلي
 docs/                  القرارات والحالة وتعليمات النشر
 ```

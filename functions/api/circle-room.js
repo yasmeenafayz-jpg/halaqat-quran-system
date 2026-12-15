@@ -406,7 +406,7 @@ export async function onRequestPost({ request, env }) {
       .bind(sessionId)
       .run();
 
-    await chargeIndividualSession(
+    const charging = await chargeIndividualSession(
       db,
       sessionId,
       auth.user.id
@@ -414,16 +414,17 @@ export async function onRequestPost({ request, env }) {
 
     const fresh = await getSession(db, sessionId);
 
-    return json(
-      await payload(db, fresh, await getRoom(db, sessionId), auth.user, {
+    return json({
+      ...(await payload(db, fresh, await getRoom(db, sessionId), auth.user, {
         can_open: true,
         can_join: true,
         can_edit_attendance: true,
         can_use_board: true,
         is_teacher: true,
         is_student: false,
-      })
-    );
+      })),
+      charging,
+    });
   }
 
   if (action === "join") {

@@ -24,7 +24,7 @@ import {
 
 import { hashPassword } from "./_password.js";
 
-import { settingNumber, moveWallet } from "./_billing.js";
+import { settingNumber, moveWallet, PRICE_NOT_SET_MESSAGE } from "./_billing.js";
 import { hasGlobalScope } from "./_scope.js";
 
 const EDUCATION_STAGES = [
@@ -409,6 +409,10 @@ export async function onRequestPost(context) {
 
     if (!requestedPackage) {
       return errorResponse("INVALID_PACKAGE");
+    }
+
+    if (!(Number(requestedPackage.price) > 0)) {
+      return errorResponse("PRICE_NOT_SET", 400, { message: PRICE_NOT_SET_MESSAGE });
     }
   }
 

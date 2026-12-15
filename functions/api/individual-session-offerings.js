@@ -1,4 +1,5 @@
 import { requirePermission } from "./_auth.js";
+import { isPriceAdmin, recordPriceChange } from "./_billing.js";
 
 const HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -43,7 +44,7 @@ function timestamp() {
 }
 
 function isManager(user) {
-  return ["admin", "supervisor"].includes(user?.role);
+  return isPriceAdmin(user);
 }
 
 async function offering(db, offeringId) {
@@ -219,13 +220,27 @@ export async function onRequestPost(context) {
       )
       .run();
 
+    const createdId = result.meta.last_row_id;
+
+    if (price > 0) {
+      await recordPriceChange(db, {
+        key: `offering:${createdId}`,
+        itemType: "offering",
+        itemId: createdId,
+        label: `سعر الجلسة — ${name}`,
+        oldValue: null,
+        newValue: price,
+        userId: permission.user.id,
+      });
+    }
+
     return json(
       {
         success: true,
         message: "INDIVIDUAL_SESSION_OFFERING_CREATED",
         data: await offering(
           db,
-          result.meta.last_row_id
+          createdId
         ),
       },
       201
@@ -370,6 +385,16 @@ export async function onRequestPatch(context) {
         timestamp()
       )
       .run();
+
+    await recordPriceChange(db, {
+      key: `offering:${offeringId}`,
+      itemType: "offering",
+      itemId: offeringId,
+      label: `سعر الجلسة — ${name}`,
+      oldValue: Number(current.price) > 0 ? Number(current.price) : null,
+      newValue: price > 0 ? price : null,
+      userId: permission.user.id,
+    });
 
     return json({
       success: true,

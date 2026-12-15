@@ -23,7 +23,7 @@ ls -lh backups/
 
 احفظي الملف خارج الخادم. لا تُكملي إن كان الملف فارغًا.
 
-## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058
+## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059
 
 ```bash
 npx wrangler d1 migrations apply alawabin-db --remote
@@ -39,6 +39,8 @@ npx wrangler d1 migrations apply alawabin-db --remote
   جديدة فقط، ولا تلمس بيانات قائمة. جدول الشهادات موجود مسبقًا
   ويُستخدم كما هو.
 - **058**: جدول تقييم الطالبات وأولياء الأمور للمعلمة. جدول جديد فقط.
+- **059**: جدول `price_history` لتسجيل كل تغيير في الأسعار (من عدّل، ومتى،
+  والقيمة القديمة والجديدة). جدول جديد فقط، ولا يلمس أي بيانات قائمة.
 
 إن ظهر خطأ: توقّفي، لا تعيدي المحاولة، وأرسلي نص الخطأ.
 
@@ -46,7 +48,7 @@ npx wrangler d1 migrations apply alawabin-db --remote
 
 ```bash
 npx wrangler d1 execute alawabin-db --remote \
-  --command "SELECT name FROM sqlite_master WHERE name IN ('password_reset_codes','user_roles','role_permissions','daily_activity_logs','student_streaks','student_streak_badges','student_wallets','wallet_transactions','referral_codes','weekly_recitations','teacher_feedback')"
+  --command "SELECT name FROM sqlite_master WHERE name IN ('password_reset_codes','user_roles','role_permissions','daily_activity_logs','student_streaks','student_streak_badges','student_wallets','wallet_transactions','referral_codes','weekly_recitations','teacher_feedback','price_history')"
 ```
 
 ## 4) بناء الواجهة ثم النشر

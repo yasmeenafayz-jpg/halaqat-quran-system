@@ -19,7 +19,12 @@ import {
   resolveUserScope,
 } from "./_scope.js";
 
-import { settingNumber, moveWallet } from "./_billing.js";
+import {
+  settingNumber,
+  moveWallet,
+  recordPriceChange,
+  isPriceAdmin,
+} from "./_billing.js";
 
 function errorResponse(code, status = 400) {
   return json({ success: false, error: code }, status);
@@ -189,14 +194,20 @@ export async function onRequestPost({ request, env }) {
   const action = String(body.action || "").trim();
 
   if (action === "pricing") {
-    for (const [key, value] of [
-      ["referral.new_discount_amount", body.new_discount_amount],
-      ["referral.owner_reward_amount", body.owner_reward_amount],
+    if (!isPriceAdmin(auth.user)) return errorResponse("FORBIDDEN", 403);
+
+    const changes = [];
+
+    for (const [key, label, value] of [
+      ["referral.new_discount_amount", "خصم الطالبة الجديدة من الإحالة", body.new_discount_amount],
+      ["referral.owner_reward_amount", "مكافأة صاحبة كود الإحالة", body.owner_reward_amount],
     ]) {
       if (value === undefined || value === null || value === "") continue;
 
       const number = Number(value);
       if (!Number.isFinite(number) || number < 0) return errorResponse("INVALID_AMOUNT");
+
+      const oldValue = await settingNumber(db, key, 0);
 
       await db
         .prepare(`
@@ -205,7 +216,29 @@ export async function onRequestPost({ request, env }) {
         `)
         .bind(key, String(number))
         .run();
+
+      if (
+        await recordPriceChange(db, {
+          key,
+          itemType: "referral",
+          label,
+          oldValue,
+          newValue: number,
+          userId: auth.user.id,
+        })
+      ) {
+        changes.push({ key, old: oldValue, new: number });
+      }
     }
+
+    await writeAudit(env, {
+      userId: auth.user.id,
+      action: "referral.pricing_updated",
+      entityType: "settings",
+      entityId: null,
+      details: { changes },
+      request,
+    });
 
     return json({ success: true, message: "تم حفظ إعدادات الإحالة." });
   }

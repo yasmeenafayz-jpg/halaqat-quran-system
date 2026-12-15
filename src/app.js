@@ -3293,7 +3293,7 @@ export class App {
       return;
     }
 
-    const staff = this.isStaff();
+    const canEditPrices = this.hasRole("admin") || this.hasRole("owner");
     const pricing = data?.pricing || {};
     const isList = Array.isArray(data?.students) && !data?.wallet;
 
@@ -3306,22 +3306,36 @@ export class App {
           <div><span class="eyebrow">الرسوم</span><h3>${this.escape(title)}</h3><p>الاشتراك المقدم يُحوَّل رصيدًا، والحصة الفردية تُخصم بالوقت بعد انتهائها.</p></div>
         </div>
 
-        ${staff ? `
+        ${canEditPrices ? `
         <section class="content-card" id="wallet-pricing">
-          <div class="section-heading"><div><span class="eyebrow">إعدادات</span><h3>الأسعار</h3><p>لا يوجد سعر ثابت في الكود. كل الأسعار من هنا.</p></div></div>
+          <div class="section-heading"><div><span class="eyebrow">إعدادات</span><h3>الأسعار</h3><p>لا يوجد سعر ثابت في الكود. الإدارة وحدها تضيف الأسعار أو تعدّلها أو توقفها، وكل تغيير يُسجَّل بالتاريخ.</p></div></div>
           <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
-            <label>سعر الاشتراك المقدم<input id="price-subscription" type="number" min="0" step="0.01" value="${Number(pricing.subscription_amount || 0)}"></label>
-            <label>سعر ساعة الفردي<input id="price-hour" type="number" min="0" step="0.01" value="${Number(pricing.individual_hour || 0)}"></label>
-            <label>حد التنبيه للرصيد المنخفض<input id="price-threshold" type="number" min="0" step="0.01" value="${Number(pricing.low_balance_threshold || 0)}"></label>
+            <label>سعر الاشتراك المقدم<input id="price-subscription" type="number" min="0" step="0.01" placeholder="غير محدد" value="${pricing.subscription_amount != null ? Number(pricing.subscription_amount) : ""}"></label>
+            <label>سعر ساعة الفردي<input id="price-hour" type="number" min="0" step="0.01" placeholder="غير محدد" value="${pricing.individual_hour != null ? Number(pricing.individual_hour) : ""}"></label>
+            <label>حد التنبيه للرصيد المنخفض<input id="price-threshold" type="number" min="0" step="0.01" value="${Number(pricing.low_balance_threshold || 0)}"><small class="muted">0 = بدون تنبيه</small></label>
           </div>
           <h4 style="margin-top:16px;">سعر مختلف لكل معلمة</h4>
           <div class="dash-list" id="teacher-rates">
             ${(pricing.teachers || []).map((teacher) => {
               const rate = (pricing.teacher_rates || []).find((row) => Number(row.teacher_id) === Number(teacher.id));
-              return `<div class="dash-row"><strong>${this.escape(teacher.full_name)}</strong><div style="display:flex;gap:8px;align-items:center;"><input data-rate-teacher="${teacher.id}" type="number" min="0" step="0.01" placeholder="سعر الساعة" value="${rate?.hour_rate ?? ""}" style="max-width:140px;"><span class="muted">ج.م/ساعة</span></div></div>`;
+              return `<div class="dash-row"><strong>${this.escape(teacher.full_name)}</strong><div style="display:flex;gap:8px;align-items:center;"><input data-rate-teacher="${teacher.id}" type="number" min="0" step="0.01" placeholder="غير محدد" value="${rate?.hour_rate != null ? Number(rate.hour_rate) : ""}" style="max-width:140px;"><span class="muted">ج.م/ساعة</span></div></div>`;
             }).join("") || `<p class="muted">لا توجد معلمات نشطات.</p>`}
           </div>
+          <h4 style="margin-top:16px;">أسعار الباقات</h4>
+          <div class="dash-list" id="package-prices">
+            ${(pricing.packages || []).map((pkg) => `<div class="dash-row"><div><strong>${this.escape(pkg.name)}</strong><small>${pkg.package_type === "group" ? "جماعية" : "فردية"} · ${pkg.status === "active" ? "نشطة" : "موقوفة"}</small></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input data-package-price="${pkg.id}" type="number" min="0" step="0.01" placeholder="غير محدد" value="${pkg.price != null ? Number(pkg.price) : ""}" style="max-width:130px;"><span class="muted">${this.escape(pkg.currency || "EGP")}</span><button class="secondary-button" type="button" data-package-status="${pkg.id}" data-package-next="${pkg.status === "active" ? "inactive" : "active"}">${pkg.status === "active" ? "إيقاف" : "تفعيل"}</button></div></div>`).join("") || `<p class="muted">لا توجد باقات.</p>`}
+          </div>
+          ${(pricing.offerings || []).length ? `
+          <h4 style="margin-top:16px;">أسعار الجلسات الفردية</h4>
+          <div class="dash-list" id="offering-prices">
+            ${(pricing.offerings || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.name)}</strong><small>${this.escape(String(row.duration_minutes || 0))} دقيقة · ${row.status === "active" ? "نشطة" : "موقوفة"}</small></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input data-offering-price="${row.id}" type="number" min="0" step="0.01" placeholder="غير محدد" value="${row.price != null ? Number(row.price) : ""}" style="max-width:130px;"><span class="muted">${this.escape(row.currency || "EGP")}</span><button class="secondary-button" type="button" data-offering-status="${row.id}" data-offering-next="${row.status === "active" ? "inactive" : "active"}">${row.status === "active" ? "إيقاف" : "تفعيل"}</button></div></div>`).join("")}
+          </div>` : ""}
           <button class="primary-button" id="wallet-save-pricing" type="button" style="margin-top:14px;">حفظ الأسعار</button>
+          <h4 style="margin-top:22px;">سجل تغيير الأسعار</h4>
+          <p class="muted" style="margin-bottom:8px;">كل تعديل يُسجَّل بمن عدّله ومتى والقيمة القديمة والجديدة. الفواتير والخصومات القديمة لا تتغير.</p>
+          <div class="dash-list" id="price-history">
+            ${(pricing.history || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.label || row.price_key)}</strong><small>${this.escape(String(row.changed_at || ""))} · ${this.escape(row.changed_by_name || "الإدارة")}</small></div><span class="status-pill">${row.old_value == null ? "غير محدد" : Number(row.old_value).toFixed(2)} ← ${row.new_value == null ? "غير محدد" : Number(row.new_value).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا يوجد سجل تغييرات بعد.</p>`}
+          </div>
         </section>` : ""}
 
         <section class="content-card" style="margin-top:16px;">
@@ -3349,12 +3363,20 @@ export class App {
         try {
           await this.apiPost("/api/wallet", {
             action: "pricing",
-            subscription_amount: content.querySelector("#price-subscription")?.value,
-            individual_hour: content.querySelector("#price-hour")?.value,
-            low_balance_threshold: content.querySelector("#price-threshold")?.value,
+            subscription_amount: content.querySelector("#price-subscription")?.value ?? "",
+            individual_hour: content.querySelector("#price-hour")?.value ?? "",
+            low_balance_threshold: content.querySelector("#price-threshold")?.value ?? "",
             teacher_rates: Array.from(content.querySelectorAll("[data-rate-teacher]")).map((input) => ({
               teacher_id: Number(input.dataset.rateTeacher),
               hour_rate: input.value === "" ? null : Number(input.value),
+            })),
+            packages: Array.from(content.querySelectorAll("[data-package-price]")).map((input) => ({
+              id: Number(input.dataset.packagePrice),
+              price: input.value === "" ? null : Number(input.value),
+            })),
+            offerings: Array.from(content.querySelectorAll("[data-offering-price]")).map((input) => ({
+              id: Number(input.dataset.offeringPrice),
+              price: input.value === "" ? null : Number(input.value),
             })),
           });
           await this.renderWalletModule(title);
@@ -3362,6 +3384,46 @@ export class App {
           window.alert(error?.message || "تعذر حفظ الأسعار.");
           event.target.disabled = false;
         }
+      });
+
+      content.querySelectorAll("[data-package-status]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            const response = await fetch("/api/packages", {
+              method: "PATCH",
+              credentials: "include",
+              headers: { "Content-Type": "application/json", "Accept": "application/json" },
+              body: JSON.stringify({ id: Number(button.dataset.packageStatus), status: button.dataset.packageNext }),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) throw new Error(result.error || "تعذر تغيير حالة الباقة.");
+            await this.renderWalletModule(title);
+          } catch (error) {
+            window.alert(error?.message || "تعذر تغيير حالة الباقة.");
+            button.disabled = false;
+          }
+        });
+      });
+
+      content.querySelectorAll("[data-offering-status]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            const response = await fetch("/api/individual-session-offerings", {
+              method: "PATCH",
+              credentials: "include",
+              headers: { "Content-Type": "application/json", "Accept": "application/json" },
+              body: JSON.stringify({ id: Number(button.dataset.offeringStatus), status: button.dataset.offeringNext }),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) throw new Error(result.error || "تعذر تغيير حالة الجلسة.");
+            await this.renderWalletModule(title);
+          } catch (error) {
+            window.alert(error?.message || "تعذر تغيير حالة الجلسة.");
+            button.disabled = false;
+          }
+        });
       });
 
       content.querySelectorAll("[data-wallet-deposit]").forEach((button) => {
@@ -3423,8 +3485,8 @@ export class App {
       </div>
       <div class="reports-grid">
         <article class="report-card"><div class="report-card-icon">💰</div><div class="report-card-body"><span class="report-card-label">الرصيد الحالي</span><strong class="report-card-value">${Number(wallet.balance || 0).toFixed(2)} ${this.escape(wallet.currency || "EGP")}</strong></div></article>
-        <article class="report-card"><div class="report-card-icon">⏱️</div><div class="report-card-body"><span class="report-card-label">سعر الساعة</span><strong class="report-card-value">${Number(data?.hour_rate || 0).toFixed(2)}</strong></div></article>
-        <article class="report-card"><div class="report-card-icon">📦</div><div class="report-card-body"><span class="report-card-label">سعر الاشتراك المقدم</span><strong class="report-card-value">${Number(data?.subscription_amount || 0).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">⏱️</div><div class="report-card-body"><span class="report-card-label">سعر الساعة</span><strong class="report-card-value">${data?.hour_rate == null ? "غير محدد" : Number(data.hour_rate).toFixed(2)}</strong></div></article>
+        <article class="report-card"><div class="report-card-icon">📦</div><div class="report-card-body"><span class="report-card-label">سعر الاشتراك المقدم</span><strong class="report-card-value">${data?.subscription_amount == null ? "غير محدد" : Number(data.subscription_amount).toFixed(2)}</strong></div></article>
         <article class="report-card"><div class="report-card-icon">⚠️</div><div class="report-card-body"><span class="report-card-label">حد التنبيه</span><strong class="report-card-value">${Number(wallet.low_balance_threshold || 0).toFixed(2)}</strong></div></article>
       </div>
       ${wallet.low_balance ? `<div class="aw-notice" style="margin-top:12px;">تنبيه: رصيدك أقل من الحد المحدد. يرجى تجديد الاشتراك المقدم.</div>` : ""}
@@ -3481,14 +3543,14 @@ export class App {
         <article class="report-card"><div class="report-card-icon">🎁</div><div class="report-card-body"><span class="report-card-label">قيمة خصومات الجديدات</span><strong class="report-card-value">${Number(data?.totals?.new_discounts || 0).toFixed(2)}</strong></div></article>
         <article class="report-card"><div class="report-card-icon">💳</div><div class="report-card-body"><span class="report-card-label">مكافآت أصحاب الأكواد</span><strong class="report-card-value">${Number(data?.totals?.owner_rewards || 0).toFixed(2)}</strong></div></article>
       </div>
-      <section class="content-card" style="margin-top:16px;">
-        <div class="section-heading"><div><span class="eyebrow">إعدادات</span><h3>قيم الخصم والمكافأة</h3></div></div>
+      ${this.hasRole("admin") || this.hasRole("owner") ? `<section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><span class="eyebrow">إعدادات</span><h3>قيم الخصم والمكافأة</h3><p>الإدارة وحدها تعدّل هذه القيم، وكل تغيير يُسجَّل في سجل تغيير الأسعار.</p></div></div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;">
           <label>خصم الطالبة الجديدة<input id="ref-discount" type="number" min="0" step="0.01" value="${Number(data?.new_discount_amount || 0)}"></label>
           <label>مكافأة صاحبة الكود<input id="ref-reward" type="number" min="0" step="0.01" value="${Number(data?.owner_reward_amount || 0)}"></label>
           <button class="primary-button" id="ref-save" type="button" style="align-self:end;">حفظ</button>
         </div>
-      </section>
+      </section>` : ""}
       <section class="content-card" style="margin-top:16px;">
         <div class="section-heading"><div><span class="eyebrow">الأكواد</span><h3>مقارنة الأكواد</h3></div></div>
         <div class="dash-list">
