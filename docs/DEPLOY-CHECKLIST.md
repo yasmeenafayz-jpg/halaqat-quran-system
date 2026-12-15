@@ -12,7 +12,7 @@ npx wrangler d1 migrations list alawabin-db --remote
 ```
 
 المتوقع: شجرة نظيفة، وآخر التزام هو التزام هذه الجولة، وقائمة
-Migrations تُظهر 054–060 بصفتها غير مطبقة.
+Migrations تُظهر 054–061 بصفتها غير مطبقة.
 
 ## 1) نسخة احتياطية (قراءة فقط)
 
@@ -23,7 +23,7 @@ ls -lh backups/
 
 احفظي الملف خارج الخادم. لا تُكملي إن كان الملف فارغًا.
 
-## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060
+## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060 ثم 061
 
 ```bash
 npx wrangler d1 migrations apply alawabin-db --remote
@@ -43,6 +43,12 @@ npx wrangler d1 migrations apply alawabin-db --remote
   والقيمة القديمة والجديدة). جدول جديد فقط، ولا يلمس أي بيانات قائمة.
 - **060**: عمود `active_role` في `auth_sessions` مع فهرس، لتعدد الأدوار
   والانتقال بينها في الجلسة نفسها. عمود جديد فقط، لا يعدل بيانات قائمة.
+- **061**: أعمدة إضافية فقط لطلبات الالتحاق (الانتظار والتجريبية والمصدر)،
+  والطالبات (الحفظ والمستوى وصفة ولي الأمر)، والمعلمات (الرواية والإجازة)،
+  وأعمدة الحلقات الموسعة (`extended_type` و`lifecycle_status`) بدون حذف بيانات،
+  وجداول `student_circle_transfers` و`upload_files` وفهارس. الرفع محلي افتراضيًا؛
+  للتحويل إلى R2 أنشئي Bucket واربطي `UPLOADS` ثم اجعلي إعداد
+  `storage.provider = r2`.
 
 إن ظهر خطأ: توقّفي، لا تعيدي المحاولة، وأرسلي نص الخطأ.
 
@@ -50,10 +56,16 @@ npx wrangler d1 migrations apply alawabin-db --remote
 
 ```bash
 npx wrangler d1 execute alawabin-db --remote \
-  --command "SELECT name FROM sqlite_master WHERE name IN ('password_reset_codes','user_roles','role_permissions','daily_activity_logs','student_streaks','student_streak_badges','student_wallets','wallet_transactions','referral_codes','weekly_recitations','teacher_feedback','price_history')"
+  --command "SELECT name FROM sqlite_master WHERE name IN ('password_reset_codes','user_roles','role_permissions','daily_activity_logs','student_streaks','student_streak_badges','student_wallets','wallet_transactions','referral_codes','weekly_recitations','teacher_feedback','price_history','student_circle_transfers','upload_files')"
 
 npx wrangler d1 execute alawabin-db --remote \
   --command "SELECT name FROM pragma_table_info('auth_sessions') WHERE name = 'active_role'"
+
+npx wrangler d1 execute alawabin-db --remote \
+  --command "SELECT name FROM pragma_table_info('students') WHERE name IN ('memorized_juz','quran_level','guardian_relationship')"
+
+npx wrangler d1 execute alawabin-db --remote \
+  --command "SELECT name FROM pragma_table_info('circles') WHERE name IN ('extended_type','lifecycle_status')"
 ```
 
 ## 4) بناء الواجهة ثم النشر
@@ -77,6 +89,7 @@ SELECT id, 'sponsor', 1 FROM users WHERE phone = 'رقم هاتف الكافلة
 ## 6) فحص بعد النشر
 
 1. الصفحة الرئيسية على الهاتف.
+1. نموذج طلب الالتحاق يعرض حقل «كيف عرفتِ عن الأكاديمية؟»، وقائمة الانتظار والتجريبية في لوحة الإدارة.
 2. دخول الإدارة → اللوحة تعرض الأعداد الحقيقية.
 3. الإيرادات والمصروفات + سجل العمليات.
 4. حساب كافلة → كفالتها فقط.

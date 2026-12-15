@@ -35,9 +35,14 @@ functions/api/reports.js           تقرير الطالبة وتقرير الم
 functions/api/buddy-recitation.js  التسميع اليومي مع الرفيقة والبديلة
 functions/api/weekly-recitation.js السرد الأسبوعي
 functions/api/timetable.js         الجداول: المعلمة اليومي، جدول الإدارة، والأسبوعي للحلقات
-migrations/*.sql       مخطط D1 (60 ملفًا حتى الآن؛ 054–060 غير مطبقة على الإنتاج)
+functions/api/_storage.js          طبقة التخزين المشتركة للرفع (محلي افتراضيًا، R2-ready)
+functions/api/uploads.js           رفع المستندات وتحميلها وقائمة الملفات
+functions/api/guardians.js         ملف ولي الأمر وربط الأبناء بحساب واحد
+functions/api/transfers.js         النقل الموحد بين الحلقات مع السجل والتحقق
+migrations/*.sql       مخطط D1 (61 ملفًا حتى الآن؛ 054–061 غير مطبقة على الإنتاج)
 scripts/api-smoke.mjs  اختبار API محلي
 scripts/phase1-smoke.mjs اختبار المرحلة الأولى (الأدوار المتعددة والجداول وتقرير الكافلة)
+scripts/phase2-smoke.mjs اختبار المرحلة الثانية (القبول والانتظار والتجريبية والملفات والحلقات والنقل والرفع)
 docs/MASTER_GAPS.md    خريطة الفجوات للأقسام الـ23 في المواصفات
 docs/                  القرارات والحالة وتعليمات النشر
 ```
@@ -54,6 +59,7 @@ npx wrangler d1 migrations apply alawabin-db --local      # D1 محلية
 node scripts/api-smoke.mjs                                # اختبار API الأساسي
 node scripts/api-modules-smoke.mjs                        # اختبار الوحدات التسع
 node scripts/phase1-smoke.mjs                              # اختبار المرحلة الأولى (يحتاج تجهيز بيانات محلية مؤقتة)
+node scripts/phase2-smoke.mjs                              # اختبار المرحلة الثانية (ينشئ وينظف بياناته المحلية)
 ./scripts/backup-d1.sh                                    # نسخة احتياطية (بموافقة فقط)
 ```
 
@@ -102,6 +108,8 @@ node scripts/phase1-smoke.mjs                              # اختبار الم
 - لا نظام تأجير أكاديميات أو فواتير إيجار.
 - كل Migration جديد: ملف جديد فقط، ولا يُطبَّق على الإنتاج دون موافقة.
 - بعد كل تغيير: `node --check` + `npm run build` + اختبار API عند اللزوم.
+- رفع الملفات يمر كله عبر `functions/api/_storage.js`: محلي داخل `upload_files` افتراضيًا، وللتحويل إلى R2 اضبطي إعداد `storage.provider = 'r2'` مع ربط `UPLOADS` (حد 20MB وأنواع PDF/PNG/JPG/WEBP).
+- لا تسجيل مباشر بالبريد؛ القبول عبر طلب الالتحاق ثم مراجعة الإدارة، ولا بوابة دفع.
 
 ## الاختبار المحلي
 

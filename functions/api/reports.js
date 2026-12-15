@@ -219,6 +219,20 @@ async function studentReport(db, studentId) {
     .bind(studentId)
     .all();
 
+  const transfers = await db
+    .prepare(`
+      SELECT t.id, t.from_circle_id, t.to_circle_id, t.effective_date, t.reason, t.created_at,
+             cf.name AS from_circle_name, ct.name AS to_circle_name
+      FROM student_circle_transfers t
+      LEFT JOIN circles cf ON cf.id = t.from_circle_id
+      LEFT JOIN circles ct ON ct.id = t.to_circle_id
+      WHERE t.student_id = ?1
+      ORDER BY t.created_at DESC, t.id DESC
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
   const absences = (attendance?.results || []).find((row) => row.status === "absent")?.total || 0;
   const totalSessions = (attendance?.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0);
   const qualityRows = memorization?.results || [];
@@ -245,9 +259,15 @@ async function studentReport(db, studentId) {
       guardian_name: student.guardian_name,
       guardian_phone: student.guardian_phone,
       educational_level: student.educational_level,
+      quran_level: student.quran_level || null,
+      tajweed_level: student.tajweed_level || null,
+      memorized_juz: student.memorized_juz ?? null,
+      memorized_surahs_count: student.memorized_surahs_count ?? null,
+      reviewed_juz: student.reviewed_juz ?? null,
       notes: student.notes,
       created_at: student.created_at,
     },
+    transfers: transfers?.results || [],
     circle: circle || null,
     enrolled_on: circle?.start_date || null,
     path: progress
@@ -312,6 +332,7 @@ function sponsorSafeReport(report) {
     attendance: report.attendance,
     tests: report.tests,
     streak: report.streak,
+    transfers: report.transfers || [],
     weak_points: report.weak_points,
   };
 }

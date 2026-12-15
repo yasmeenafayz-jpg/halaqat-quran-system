@@ -133,6 +133,90 @@ function normalizePhone(value) {
   return clean(value).replace(/[^\d+]/g, "");
 }
 
+async function openSeats(db, packageId = null) {
+  const params = [];
+  let packageFilter = "";
+
+  if (packageId) {
+    params.push(Number(packageId));
+    packageFilter = ` AND (c.package_id = ?${params.length} OR c.package_id IS NULL)`;
+  }
+
+  const circles = await db
+    .prepare(
+      `SELECT c.id, c.capacity,
+              (SELECT COUNT(*) FROM circle_enrollments ce
+               WHERE ce.circle_id = c.id AND ce.status IN ('pending','active','paused')) AS enrolled
+       FROM circles c
+       WHERE c.status IN ('active','full') ${packageFilter}`
+    )
+    .bind(...params)
+    .all();
+
+  let seats = 0;
+  for (const circle of circles.results || []) {
+    seats += Math.max(0, Number(circle.capacity || 0) - Number(circle.enrolled || 0));
+  }
+  return seats;
+}
+
+async function decorateApplications(db, rows) {
+  const ordered = [...rows].sort((a, b) => {
+    if (a.decision_status === "waitlisted" && b.decision_status === "waitlisted") {
+      return String(a.created_at || "").localeCompare(String(b.created_at || "")) || Number(a.id) - Number(b.id);
+    }
+    return 0;
+  });
+
+  const positions = new Map();
+  let position = 0;
+  for (const row of ordered) {
+    if (row.decision_status === "waitlisted") {
+      position += 1;
+      positions.set(Number(row.id), position);
+    }
+  }
+
+  const totalSeats = await openSeats(db);
+
+  return rows.map((row) => {
+    let seatAvailable = false;
+    if (row.decision_status === "waitlisted") {
+      seatAvailable = totalSeats > 0;
+    }
+    return {
+      ...row,
+      waitlist_position: positions.get(Number(row.id)) || null,
+      seat_available: seatAvailable,
+      seat_note:
+        row.decision_status === "waitlisted"
+          ? seatAvailable
+            ? "يوجد مقعد متاح حاليًا — يمكن قبول الطلب بضغطة."
+            : "لا يوجد مقعد متاح حاليًا؛ الطلب في قائمة الانتظار."
+          : null,
+    };
+  });
+}
+
+async function notifyApplicant(db, application, title, message) {
+  let userId = Number(application.applicant_user_id) || null;
+  if (!userId) {
+    const user = await findUserByIdentifier(db, application.phone, application.email);
+    userId = user?.id || null;
+  }
+  if (!userId) return false;
+
+  await db
+    .prepare(`
+      INSERT INTO notifications (user_id, type, title, message, channel, status, sent_at)
+      VALUES (?1, 'admission_update', ?2, ?3, 'in_app', 'sent', CURRENT_TIMESTAMP)
+    `)
+    .bind(userId, title, message)
+    .run()
+    .catch(() => null);
+  return true;
+}
+
 async function findUserByIdentifier(db, phone, email) {
   const normalizedPhone = normalizePhone(phone);
 
@@ -196,6 +280,12 @@ async function handleStatusLookup(db, url) {
         decision_status,
         decision_notes,
         rejection_reason,
+        waitlist_reason,
+        admission_test_status,
+        trial_scheduled_for,
+        trial_result,
+        trial_recommendation,
+        request_source,
         created_at,
         updated_at
       FROM admission_applications
@@ -233,6 +323,7 @@ async function handleList(db, user) {
             WHEN 'waitlisted' THEN 3
             ELSE 4
           END,
+          CASE WHEN decision_status = 'waitlisted' THEN created_at END ASC,
           created_at DESC
         LIMIT 300
       `)
@@ -264,7 +355,8 @@ async function handleList(db, user) {
     EDUCATION_STAGES.map((stage) => [stage.value, stage.label])
   );
 
-  const data = rows.map((row) => ({
+  const decorated = staff ? await decorateApplications(db, rows) : rows;
+  const data = decorated.map((row) => ({
     ...row,
     track_label: TRACK_LABELS[row.track_type] || row.track_type || null,
     stage_label: stageLabels[row.education_stage] || row.education_stage || null,
@@ -316,6 +408,56 @@ export async function onRequestGet(context) {
 
   if (!user) {
     return errorResponse("UNAUTHORIZED", 401);
+  }
+
+  const activeRole = user.active_role || user.role;
+
+  if (activeRole === "sponsor") {
+    return errorResponse("FORBIDDEN", 403);
+  }
+
+  if (url.searchParams.get("scope") === "trial") {
+    const staff = hasGlobalScope(user);
+
+    if (!staff && activeRole !== "teacher") {
+      return errorResponse("FORBIDDEN", 403);
+    }
+
+    let sql = `
+      SELECT aa.*,
+             ts.session_date AS trial_date,
+             ts.start_time AS trial_start_time,
+             ts.end_time AS trial_end_time,
+             ts.status AS trial_session_status,
+             ts.teacher_id AS trial_session_teacher_id,
+             t.full_name AS trial_teacher_name
+      FROM admission_applications aa
+      LEFT JOIN sessions ts ON ts.id = aa.trial_session_id
+      LEFT JOIN teachers t ON t.id = ts.teacher_id
+      WHERE aa.track_type = 'individual'
+    `;
+    const params = [];
+
+    if (!staff) {
+      const teacherId = Number(user.teacher_id || 0);
+      if (!teacherId) return errorResponse("TEACHER_PROFILE_NOT_LINKED", 404);
+      params.push(teacherId, teacherId);
+      sql += ` AND (aa.trial_teacher_id = ?1 OR ts.teacher_id = ?2)`;
+    }
+
+    sql += ` ORDER BY COALESCE(aa.trial_scheduled_for, aa.created_at) DESC LIMIT 200`;
+
+    const result = await db.prepare(sql).bind(...params).all();
+    const rows = await decorateApplications(db, result.results || []);
+
+    return json({
+      success: true,
+      scope: staff ? "all" : "own",
+      data: rows.map((row) => ({
+        ...row,
+        track_label: TRACK_LABELS[row.track_type] || row.track_type || null,
+      })),
+    });
   }
 
   return handleList(db, user);
@@ -527,6 +669,9 @@ export async function onRequestPost(context) {
           memorized_surahs_count,
           reviewed_juz,
           referral_code,
+          referral_source,
+          referral_source_other,
+          request_source,
           decision_status,
           status
         )
@@ -538,7 +683,8 @@ export async function onRequestPost(context) {
           ?21, ?22, ?23, ?24, ?25,
           ?26, ?27, ?28, ?29, ?30,
           ?31, ?32, ?33, ?34, ?35,
-          ?36, ?37, 'pending', 'active'
+          ?36, ?37, ?38, ?39, ?40,
+          'pending', 'active'
         )
         RETURNING id, reference_code, full_name, created_at
       `)
@@ -589,7 +735,10 @@ export async function onRequestPost(context) {
           : null,
         nullable(body.referral_code)
           ? String(body.referral_code).trim().toUpperCase().slice(0, 40)
-          : null
+          : null,
+        nullable(body.referral_source),
+        nullable(body.referral_source_other),
+        nullable(body.request_source) || nullable(body.referral_source)
       )
       .first();
 
@@ -819,12 +968,19 @@ async function convertApplication(db, application, actor) {
             address,
             educational_level,
             notes,
+            guardian_relationship,
+            memorized_juz,
+            memorized_surahs_count,
+            reviewed_juz,
+            quran_level,
+            tajweed_level,
             status
           )
           VALUES (
             ?1, ?2, ?3, ?4, ?5,
             ?6, ?7, ?8, ?9, ?10,
             ?11, ?12, ?13, ?14,
+            ?15, ?16, ?17, ?18, ?19, ?20,
             'active'
           )
           RETURNING id
@@ -847,7 +1003,13 @@ async function convertApplication(db, application, actor) {
           application.education_stage || null,
           application.reading_level ||
             application.quran_memorized_amount ||
-            null
+            null,
+          application.guardian_relationship || null,
+          application.memorized_juz ?? null,
+          application.memorized_surahs_count ?? null,
+          application.reviewed_juz ?? null,
+          application.reading_level || application.quran_memorized_amount || null,
+          application.tajweed_level || null
         )
         .first();
 
@@ -864,6 +1026,30 @@ async function convertApplication(db, application, actor) {
       .bind(studentId, studentUser.id)
       .run();
   }
+
+  await db
+    .prepare(`
+      UPDATE students
+      SET guardian_relationship = COALESCE(guardian_relationship, ?2),
+          memorized_juz = COALESCE(memorized_juz, ?3),
+          memorized_surahs_count = COALESCE(memorized_surahs_count, ?4),
+          reviewed_juz = COALESCE(reviewed_juz, ?5),
+          quran_level = COALESCE(quran_level, ?6),
+          tajweed_level = COALESCE(tajweed_level, ?7),
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?1
+    `)
+    .bind(
+      studentId,
+      application.guardian_relationship || null,
+      application.memorized_juz ?? null,
+      application.memorized_surahs_count ?? null,
+      application.reviewed_juz ?? null,
+      application.reading_level || application.quran_memorized_amount || null,
+      application.tajweed_level || null
+    )
+    .run()
+    .catch(() => null);
 
   /* --- guardian account and link --- */
   let guardianUserId = null;
@@ -1028,11 +1214,21 @@ export async function onRequestPatch(context) {
     return errorResponse("UNAUTHORIZED", 401);
   }
 
-  const allowed =
-    hasGlobalScope(user) ||
+  const activeRole = user.active_role || user.role;
+  const globalStaff = hasGlobalScope(user);
+  const canDecide =
+    globalStaff ||
     (await hasPermission(db, user, "reports.write"));
 
-  if (!allowed) {
+  if (
+    activeRole === "sponsor" ||
+    activeRole === "student" ||
+    activeRole === "guardian"
+  ) {
+    return errorResponse("FORBIDDEN", 403);
+  }
+
+  if (!canDecide && activeRole !== "teacher") {
     return errorResponse("FORBIDDEN", 403);
   }
 
@@ -1049,6 +1245,7 @@ export async function onRequestPatch(context) {
   }
 
   const url = new URL(request.url);
+  const action = clean(body.action);
 
   const id = Number(
     url.searchParams.get("id") ||
@@ -1056,22 +1253,278 @@ export async function onRequestPatch(context) {
     body.application_id
   );
 
-  if (!validId(id)) {
+  if (!validId(id) && action !== "notify-waitlist") {
     return errorResponse("APPLICATION_ID_REQUIRED");
   }
 
-  const application = await db
-    .prepare(`
-      SELECT *
-      FROM admission_applications
-      WHERE id = ?1
-      LIMIT 1
-    `)
-    .bind(id)
-    .first();
+  let application = null;
 
-  if (!application) {
-    return errorResponse("APPLICATION_NOT_FOUND", 404);
+  if (action !== "notify-waitlist") {
+    application = await db
+      .prepare(`
+        SELECT *
+        FROM admission_applications
+        WHERE id = ?1
+        LIMIT 1
+      `)
+      .bind(id)
+      .first();
+
+    if (!application) {
+      return errorResponse("APPLICATION_NOT_FOUND", 404);
+    }
+  }
+
+  /* ---------- waitlist: notify applicants when a seat is open ---------- */
+
+  if (action === "notify-waitlist") {
+    if (!canDecide) return errorResponse("FORBIDDEN", 403);
+
+    const seats = await openSeats(db);
+    if (seats <= 0) {
+      return json({
+        success: true,
+        notified: 0,
+        seats: 0,
+        message: "لا يوجد مقعد متاح حاليًا لقائمة الانتظار.",
+      });
+    }
+
+    const waiting = await db
+      .prepare(`
+        SELECT * FROM admission_applications
+        WHERE decision_status = 'waitlisted' AND status = 'active'
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all();
+
+    let notified = 0;
+    for (const row of waiting.results || []) {
+      const sent = await notifyApplicant(
+        db,
+        row,
+        "مقعد متاح في قائمة الانتظار",
+        `يوجد مقعد متاح لطلبك رقم ${row.reference_code}. يمكن للإدارة قبول طلبك الآن.`
+      );
+      if (sent) notified += 1;
+      await db
+        .prepare(`UPDATE admission_applications SET waitlist_notified_at = CURRENT_TIMESTAMP WHERE id = ?1`)
+        .bind(row.id)
+        .run()
+        .catch(() => null);
+    }
+
+    await writeAudit(env, {
+      userId: user.id,
+      action: "admission_waitlist_notified",
+      entityType: "admission_application",
+      details: { seats, waiting: (waiting.results || []).length, notified },
+      request,
+    });
+
+    return json({
+      success: true,
+      notified,
+      seats,
+      message: `تم إشعار ${notified} طلبًا من قائمة الانتظار بوجود مقعد.`,
+    });
+  }
+
+  /* ---------- trial session: schedule for individual applications ---------- */
+
+  if (action === "schedule-trial") {
+    if (!canDecide) return errorResponse("FORBIDDEN", 403);
+
+    if (application.track_type !== "individual") {
+      return errorResponse("TRIAL_ONLY_FOR_INDIVIDUAL", 400, {
+        message: "الحلقة التجريبية للمسار الفردي فقط.",
+      });
+    }
+
+    const teacherId = validId(body.teacher_id) ? Number(body.teacher_id) : null;
+    const sessionDate = clean(body.session_date || body.trial_date);
+    const startTime = clean(body.start_time);
+    const endTime = clean(body.end_time);
+
+    if (!teacherId || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate) || !/^\d{1,2}:\d{2}$/.test(startTime) || !/^\d{1,2}:\d{2}$/.test(endTime)) {
+      return errorResponse("TRIAL_SCHEDULE_FIELDS_REQUIRED", 400);
+    }
+
+    const teacher = await db
+      .prepare(`SELECT id, full_name, status FROM teachers WHERE id = ?1 LIMIT 1`)
+      .bind(teacherId)
+      .first();
+
+    if (!teacher) return errorResponse("TEACHER_NOT_FOUND", 404);
+    if (clean(teacher.status) !== "active") return errorResponse("TEACHER_IS_NOT_ACTIVE", 409);
+
+    const trialNote = `trial:application:${id}`;
+
+    if (application.trial_session_id) {
+      await db
+        .prepare(`
+          UPDATE sessions
+          SET teacher_id = ?2, session_date = ?3, start_time = ?4, end_time = ?5,
+              status = 'scheduled', updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?1
+        `)
+        .bind(application.trial_session_id, teacherId, sessionDate, startTime, endTime)
+        .run();
+    }
+
+    let sessionId = application.trial_session_id;
+
+    if (!sessionId) {
+      const createdSession = await db
+        .prepare(`
+          INSERT INTO sessions (teacher_id, session_type, session_date, start_time, end_time, status, notes, created_at, updated_at)
+          VALUES (?1, 'trial', ?2, ?3, ?4, 'scheduled', ?5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          RETURNING id
+        `)
+        .bind(teacherId, sessionDate, startTime, endTime, trialNote)
+        .first();
+      sessionId = createdSession.id;
+    }
+
+    await db
+      .prepare(`
+        UPDATE admission_applications
+        SET trial_session_id = ?2,
+            trial_teacher_id = ?3,
+            trial_scheduled_for = ?4,
+            admission_test_status = 'scheduled',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?1
+      `)
+      .bind(id, sessionId, teacherId, `${sessionDate} ${startTime} - ${endTime}`)
+      .run();
+
+    await db
+      .prepare(`
+        INSERT INTO admission_application_events (application_id, event_type, old_status, new_status, notes, actor_user_id)
+        VALUES (?1, 'trial_scheduled', ?2, ?2, ?3, ?4)
+      `)
+      .bind(id, application.decision_status, `حلقة تجريبية: ${sessionDate} ${startTime} — ${endTime} مع ${teacher.full_name}`, user.id)
+      .run();
+
+    await notifyApplicant(
+      db,
+      application,
+      "موعد الحلقة التجريبية",
+      `تم تحديد حلقة تجريبية لطلبك رقم ${application.reference_code} في ${sessionDate} من ${startTime} إلى ${endTime}.`
+    );
+
+    await writeAudit(env, {
+      userId: user.id,
+      action: "admission_trial_scheduled",
+      entityType: "admission_application",
+      entityId: id,
+      details: { teacher_id: teacherId, session_id: sessionId, session_date: sessionDate, start_time: startTime, end_time: endTime },
+      request,
+    });
+
+    return json({
+      success: true,
+      message: "تم تحديد موعد الحلقة التجريبية.",
+      data: {
+        id,
+        trial_session_id: sessionId,
+        trial_teacher_id: teacherId,
+        teacher_name: teacher.full_name,
+        trial_scheduled_for: `${sessionDate} ${startTime} - ${endTime}`,
+        admission_test_status: "scheduled",
+      },
+    });
+  }
+
+  /* ---------- trial result: teacher records result and recommendation ---------- */
+
+  if (action === "trial-result") {
+    if (!application.trial_session_id) {
+      return errorResponse("TRIAL_NOT_SCHEDULED", 400);
+    }
+
+    if (!canDecide) {
+      if (activeRole !== "teacher") return errorResponse("FORBIDDEN", 403);
+      const teacherId = Number(user.teacher_id || 0);
+      if (!teacherId || Number(application.trial_teacher_id) !== teacherId) {
+        return errorResponse("FORBIDDEN", 403);
+      }
+    }
+
+    const trialResult = clean(body.result || body.trial_result);
+    const recommendation = clean(body.recommendation || body.trial_recommendation);
+    let proposedLevelId = validId(body.proposed_level_id) ? Number(body.proposed_level_id) : (application.proposed_level_id || null);
+    if (proposedLevelId) {
+      const level = await db.prepare(`SELECT id FROM quran_levels WHERE id = ?1 LIMIT 1`).bind(proposedLevelId).first().catch(() => null);
+      if (!level) return errorResponse("INVALID_LEVEL_ID", 400, { message: "المستوى المقترح غير موجود." });
+    }
+    const trialNotes = nullable(body.trial_notes || body.notes);
+
+    if (!trialResult || !recommendation) {
+      return errorResponse("TRIAL_RESULT_AND_RECOMMENDATION_REQUIRED", 400);
+    }
+
+    await db
+      .prepare(`
+        UPDATE admission_applications
+        SET trial_result = ?2,
+            trial_recommendation = ?3,
+            admission_test_result = ?2,
+            admission_test_status = 'completed',
+            trial_completed_at = CURRENT_TIMESTAMP,
+            proposed_level_id = ?4,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?1
+      `)
+      .bind(id, trialResult, recommendation, proposedLevelId)
+      .run();
+
+    await db
+      .prepare(`UPDATE sessions SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?1`)
+      .bind(application.trial_session_id)
+      .run()
+      .catch(() => null);
+
+    await db
+      .prepare(`
+        INSERT INTO admission_application_events (application_id, event_type, old_status, new_status, notes, actor_user_id)
+        VALUES (?1, 'trial_result', ?2, ?2, ?3, ?4)
+      `)
+      .bind(id, application.decision_status, `${trialResult} — ${recommendation}${trialNotes ? ` — ${trialNotes}` : ""}`, user.id)
+      .run();
+
+    await notifyApplicant(
+      db,
+      application,
+      "نتيجة الحلقة التجريبية",
+      `تم تسجيل نتيجة الحلقة التجريبية لطلبك رقم ${application.reference_code}: ${trialResult}. التوصية: ${recommendation}.`
+    );
+
+    await writeAudit(env, {
+      userId: user.id,
+      action: "admission_trial_result",
+      entityType: "admission_application",
+      entityId: id,
+      details: { result: trialResult, recommendation, proposed_level_id: proposedLevelId },
+      request,
+    });
+
+    return json({
+      success: true,
+      message: "تم تسجيل نتيجة الحلقة التجريبية.",
+      data: {
+        id,
+        trial_result: trialResult,
+        trial_recommendation: recommendation,
+        proposed_level_id: proposedLevelId,
+        admission_test_status: "completed",
+      },
+    });
+  }
+
+  if (!canDecide) {
+    return errorResponse("FORBIDDEN", 403);
   }
 
   const decision = clean(body.decision_status || body.decision);
@@ -1079,8 +1532,15 @@ export async function onRequestPatch(context) {
   const rejection = nullable(
     body.rejection_reason
   );
+  const waitlistReason = nullable(body.waitlist_reason || body.reason);
 
   if (body.action === "convert" || decision === "accepted") {
+    if (application.track_type === "individual" && application.admission_test_status !== "completed") {
+      return errorResponse("TRIAL_RESULT_REQUIRED", 409, {
+        message: "لا يمكن قبول طلب فردي قبل تسجيل نتيجة الحلقة التجريبية وتوصية المستوى.",
+      });
+    }
+
     try {
       const result = await convertApplication(db, application, user);
 
@@ -1221,13 +1681,20 @@ export async function onRequestPatch(context) {
     return errorResponse("REJECTION_REASON_REQUIRED");
   }
 
+  if (decision === "waitlisted" && !waitlistReason) {
+    return errorResponse("WAITLIST_REASON_REQUIRED", 400, {
+      message: "سبب الانتظار مطلوب عند وضع الطلب في قائمة الانتظار.",
+    });
+  }
+
   await db
     .prepare(`
       UPDATE admission_applications
       SET decision_status = ?2,
           decision_notes = ?3,
           rejection_reason = ?4,
-          decided_by = ?5,
+          waitlist_reason = CASE WHEN ?2 = 'waitlisted' THEN ?5 ELSE waitlist_reason END,
+          decided_by = ?6,
           decided_at = CURRENT_TIMESTAMP,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?1
@@ -1237,6 +1704,7 @@ export async function onRequestPatch(context) {
       decision,
       notes,
       rejection,
+      waitlistReason,
       user.id
     )
     .run();
@@ -1262,35 +1730,14 @@ export async function onRequestPatch(context) {
     )
     .run();
 
-  if (application.applicant_user_id) {
-    await db
-      .prepare(`
-        INSERT INTO notifications (
-          user_id,
-          type,
-          title,
-          message,
-          channel,
-          status,
-          sent_at
-        )
-        VALUES (
-          ?1,
-          'admission_update',
-          'تحديث حالة طلب الالتحاق',
-          ?2,
-          'in_app',
-          'sent',
-          CURRENT_TIMESTAMP
-        )
-      `)
-      .bind(
-        application.applicant_user_id,
-        `حالة طلبك رقم ${application.reference_code} أصبحت: ${decision}.`
-      )
-      .run()
-      .catch(() => {});
-  }
+  await notifyApplicant(
+    db,
+    application,
+    "تحديث حالة طلب الالتحاق",
+    `حالة طلبك رقم ${application.reference_code} أصبحت: ${decision}.${
+      decision === "waitlisted" && waitlistReason ? ` سبب الانتظار: ${waitlistReason}.` : ""
+    }`
+  );
 
   await writeAudit(env, {
     userId: user.id,

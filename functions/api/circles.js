@@ -16,12 +16,17 @@ const HEADERS = {
 const VALID_TYPES = [
   "individual",
   "group",
+  "pair",
+  "azhari",
+  "intensive",
 ];
 
 const VALID_STATUSES = [
   "active",
   "inactive",
   "full",
+  "completed",
+  "closed",
   "archived",
 ];
 
@@ -102,7 +107,29 @@ function normalizeType(value) {
     return "group";
   }
 
+  if (type === "زوجية" || type === "زوجي" || type === "pair") return "pair";
+  if (type === "أزهر" || type === "أزهري" || type === "ازهر" || type === "azhari") return "azhari";
+  if (type === "مكثفة" || type === "مكثف" || type === "intensive") return "intensive";
+
   return type;
+}
+
+function legacyCircleType(type) {
+  return type === "individual" ? "individual" : "group";
+}
+
+function extendedCircleType(type) {
+  return ["pair", "azhari", "intensive"].includes(type) ? type : null;
+}
+
+function storedCircleStatus(status) {
+  if (status === "completed") return "inactive";
+  if (status === "closed") return "archived";
+  return status;
+}
+
+function lifecycleCircleStatus(status) {
+  return status === "completed" || status === "closed" ? status : null;
 }
 
 async function getCircleById(
@@ -114,16 +141,18 @@ async function getCircleById(
       SELECT
         c.id,
         c.name,
-        c.circle_type,
+        CASE WHEN c.extended_type IS NOT NULL AND c.extended_type != '' THEN c.extended_type ELSE c.circle_type END AS circle_type,
         c.teacher_id,
         c.package_id,
         c.capacity,
-        c.status,
+        CASE WHEN c.lifecycle_status IS NOT NULL AND c.lifecycle_status != '' THEN c.lifecycle_status ELSE c.status END AS status,
         c.schedule_note,
         c.level_name,
         c.path_name,
         c.created_at,
         c.updated_at,
+        (SELECT COUNT(*) FROM circle_enrollments ce
+         WHERE ce.circle_id = c.id AND ce.status IN ('pending','active','paused')) AS enrolled_count,
 
         t.full_name AS teacher_name,
         t.status AS teacher_status,
@@ -321,11 +350,13 @@ async function validatePackage(
     };
   }
 
-  if (
-    normalizeType(
-      pkg.package_type
-    ) !== circleType
-  ) {
+  const packageType = normalizeType(pkg.package_type);
+  const compatible =
+    packageType === circleType ||
+    (circleType !== "individual" && packageType === "group") ||
+    (circleType === "pair" && packageType === "individual");
+
+  if (!compatible) {
     return {
       error:
         "PACKAGE_TYPE_DOES_NOT_MATCH_CIRCLE_TYPE",
@@ -333,7 +364,7 @@ async function validatePackage(
   }
 
   const packageCapacity =
-    Number(pkg.capacity || 0);
+    packageType === "group" ? Number(pkg.capacity || 0) : 0;
 
   if (
     packageCapacity > 0 &&
@@ -442,9 +473,58 @@ export async function onRequestGet(
         );
       }
 
+      const studentsRows = await db
+        .prepare(`
+          SELECT st.id, st.full_name, st.student_code, ce.status AS enrollment_status,
+                 ce.start_date, ce.end_date
+          FROM circle_enrollments ce
+          INNER JOIN students st ON st.id = ce.student_id
+          WHERE ce.circle_id = ?1 AND ce.status IN ('pending','active','paused')
+          ORDER BY st.full_name
+        `)
+        .bind(circle.id)
+        .all()
+        .catch(() => ({ results: [] }));
+
+      const seriesRows = await db
+        .prepare(`
+          SELECT id, title, weekdays_json, recurrence_type, start_date, end_date, start_time, end_time, status
+          FROM schedule_series
+          WHERE circle_id = ?1 AND status IN ('active','paused')
+        `)
+        .bind(circle.id)
+        .all()
+        .catch(() => ({ results: [] }));
+
+      const slots = [];
+      for (const row of seriesRows.results || []) {
+        let days = [];
+        try {
+          const parsed = JSON.parse(row.weekdays_json || "[]");
+          if (Array.isArray(parsed)) days = parsed.map(Number).filter((d) => d >= 0 && d <= 6);
+        } catch { days = []; }
+        if (!days.length && row.start_date) days = [new Date(`${row.start_date}T00:00:00Z`).getUTCDay()];
+        for (const day of days) slots.push({ weekday: day, start_time: row.start_time, end_time: row.end_time, title: row.title, source: "schedule_series" });
+      }
+      const recurringRows = await db
+        .prepare(`SELECT weekday, start_time, end_time, notes FROM recurring_schedules WHERE circle_id = ?1 AND active = 1`)
+        .bind(circle.id)
+        .all()
+        .catch(() => ({ results: [] }));
+      for (const row of recurringRows.results || []) {
+        const dup = slots.some((s) => Number(s.weekday) === Number(row.weekday) && s.start_time === row.start_time && s.end_time === row.end_time);
+        if (!dup) slots.push({ weekday: Number(row.weekday), start_time: row.start_time, end_time: row.end_time, title: row.notes, source: "recurring_schedules" });
+      }
+
       return json({
         success: true,
-        data: circle,
+        data: {
+          ...circle,
+          students: studentsRows.results || [],
+          slots,
+          enrolled_count: (studentsRows.results || []).length,
+          available_seats: Math.max(0, Number(circle.capacity || 0) - (studentsRows.results || []).length),
+        },
       });
     }
 
@@ -452,16 +532,18 @@ export async function onRequestGet(
       SELECT
         c.id,
         c.name,
-        c.circle_type,
+        CASE WHEN c.extended_type IS NOT NULL AND c.extended_type != '' THEN c.extended_type ELSE c.circle_type END AS circle_type,
         c.teacher_id,
         c.package_id,
         c.capacity,
-        c.status,
+        CASE WHEN c.lifecycle_status IS NOT NULL AND c.lifecycle_status != '' THEN c.lifecycle_status ELSE c.status END AS status,
         c.schedule_note,
         c.level_name,
         c.path_name,
         c.created_at,
         c.updated_at,
+        (SELECT COUNT(*) FROM circle_enrollments ce
+         WHERE ce.circle_id = c.id AND ce.status IN ('pending','active','paused')) AS enrolled_count,
 
         t.full_name AS teacher_name,
         t.status AS teacher_status,
@@ -520,7 +602,7 @@ export async function onRequestGet(
       params.push(normalized);
 
       sql += `
-        AND c.circle_type = ?${params.length}
+        AND (CASE WHEN c.extended_type IS NOT NULL AND c.extended_type != '' THEN c.extended_type ELSE c.circle_type END) = ?${params.length}
       `;
     }
 
@@ -538,7 +620,7 @@ export async function onRequestGet(
       params.push(status);
 
       sql += `
-        AND c.status = ?${params.length}
+        AND (CASE WHEN c.lifecycle_status IS NOT NULL AND c.lifecycle_status != '' THEN c.lifecycle_status ELSE c.status END) = ?${params.length}
       `;
     }
 
@@ -718,6 +800,8 @@ export async function onRequestPost(
     circleType === "individual"
   ) {
     capacity = 1;
+  } else if (circleType === "pair" && (data.capacity === undefined || data.capacity === null || data.capacity === "")) {
+    capacity = 2;
   } else {
     capacity =
       positiveInteger(
@@ -889,11 +973,11 @@ export async function onRequestPost(
         `)
         .bind(
           name,
-          circleType,
+          legacyCircleType(circleType),
           teacherId,
           packageId,
           capacity,
-          status,
+          storedCircleStatus(status),
           scheduleNote,
           levelName,
           pathName,
@@ -903,6 +987,13 @@ export async function onRequestPost(
 
     const circleId =
       result.meta?.last_row_id;
+
+    if (circleId && extendedCircleType(circleType)) {
+      await db
+        .prepare(`UPDATE circles SET extended_type = ?2 WHERE id = ?1`)
+        .bind(circleId, extendedCircleType(circleType))
+        .run();
+    }
 
     const created =
       await getCircleById(
@@ -1057,7 +1148,9 @@ export async function onRequestPatch(
       capacity = 1;
     } else if (
       data.capacity !==
-        undefined
+        undefined &&
+      data.capacity !== null &&
+      data.capacity !== ""
     ) {
       capacity =
         positiveInteger(
@@ -1071,16 +1164,15 @@ export async function onRequestPatch(
       }
     } else {
       capacity =
-        Number(
-          current.capacity
-        );
+        circleType === "pair" && Number(current.circle_type) !== undefined && current.capacity === null
+          ? 2
+          : Number(current.capacity);
 
-      if (
-        !Number.isInteger(
-          capacity
-        ) ||
-        capacity <= 0
-      ) {
+      if (!Number.isInteger(capacity) || capacity <= 0) {
+        capacity = circleType === "pair" ? 2 : null;
+      }
+
+      if (!capacity) {
         return errorResponse(
           "GROUP_CIRCLE_CAPACITY_REQUIRED"
         );
@@ -1214,15 +1306,12 @@ export async function onRequestPatch(
      * حالة full يتم حسابها تلقائيًا
      * بناءً على السعة.
      */
-    if (
-      enrolledCount >=
-      capacity
-    ) {
-      status = "full";
-    } else if (
-      status === "full"
-    ) {
-      status = "active";
+    if (status === "active" || status === "full") {
+      if (enrolledCount >= capacity) {
+        status = "full";
+      } else {
+        status = "active";
+      }
     }
 
     const scheduleNote =
@@ -1275,7 +1364,9 @@ export async function onRequestPatch(
             schedule_note = ?8,
             level_name = ?9,
             path_name = ?10,
-            updated_at = ?11
+            updated_at = ?11,
+            extended_type = ?12,
+            lifecycle_status = ?13
           WHERE id = ?1
           RETURNING
             id,
@@ -1294,15 +1385,17 @@ export async function onRequestPatch(
         .bind(
           Number(circleId),
           name,
-          circleType,
+          legacyCircleType(circleType),
           teacherId,
           packageId,
           capacity,
-          status,
+          storedCircleStatus(status),
           scheduleNote,
           levelName,
           pathName,
-          updatedAt
+          updatedAt,
+          extendedCircleType(circleType),
+          lifecycleCircleStatus(status)
         )
         .first();
 

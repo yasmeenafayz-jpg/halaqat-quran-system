@@ -1,5 +1,54 @@
 # سجل التغييرات — الأوَّابين
 
+## 2026-12-15 (المرحلة الثانية: القبول والانتظار والتجريبية، الملفات، الحلقات، النقل، الرفع)
+
+### أُضيف
+
+- `migrations/061_phase2_admissions_profiles_transfers_storage.sql`:
+  - `admission_applications`: `waitlist_reason`، `waitlist_notified_at`،
+    `trial_result`، `trial_recommendation`، `trial_teacher_id`،
+    `trial_scheduled_for`، `trial_completed_at`، `request_source`.
+  - `students`: `memorized_juz`، `memorized_surahs_count`، `reviewed_juz`،
+    `quran_level`، `tajweed_level`، `guardian_relationship`.
+  - `teachers`: `riwaya`، `ijaza`.
+  - `circles`: `extended_type` و`lifecycle_status` (إضافيان بدون حذف بيانات،
+    للتوسيع الآمن للأنواع والحالات مع قيود SQLite القديمة).
+  - جداول `student_circle_transfers` و`upload_files` وفهارسهما.
+- `functions/api/_storage.js` + `functions/api/uploads.js`: طبقة تخزين
+  مشتركة واحدة (محلي افتراضيًا داخل `upload_files`، R2-ready بمفتاح
+  `storage.provider = r2` مع ربط `UPLOADS`)، حد 20MB، أنواع PDF/PNG/JPG/WEBP،
+  وصلاحيات ملكية/أبناء/حلقات مع 403 للكافلة.
+- `functions/api/guardians.js` + `functions/api/transfers.js`: ملف ولي الأمر
+  وربط أكثر من ابن بحساب واحد، والنقل الموحد مع السجل والسبب والتاريخ
+  ومنع التكرار والتعارض والامتلاء.
+- `scripts/phase2-smoke.mjs`: 111 فحصًا للمرحلة الثانية.
+- `docs/MASTER_GAPS.md`: تحديث 181 بندًا (143 ✅، 37 🟡، 1 ❌) وإضافة قسم المرحلة الثانية.
+
+### تغيّر
+
+- `functions/api/admissions.js`: مصدر الطلب، قائمة الانتظار بسبب وترتيب
+  وتوفر مقعد وإشعار وقبول بضغطة، الحلقة التجريبية للمسار الفردي فقط
+  (جدولة الإدارة، نتيجة المعلمة وتوصيتها ومستوى مقترح، منع القبول قبلها 409)،
+  ونقل الحقول الجديدة إلى ملف الطالبة.
+- `functions/api/students.js`: ملف الطالبة الكامل بنطاق (طالبة/ولي أمر/معلمة/إدارة)
+  وحقول الحفظ والمستوى الجديدة.
+- `functions/api/teachers.js`: الرواية والإجازة وملف المعلمة بالحلقات والمواعيد
+  والإجازات، والمعلمة تقرأ ملفها فقط.
+- `functions/api/circles.js`: الأنواع الخمسة والحالات الموسعة وتوافق الباقات
+  وتفاصيل الحلقة بالطالبات والمواعيد.
+- `functions/api/reports.js`: نقل الطالبة وحقول المستوى تظهر في التقرير.
+- `src/app.js`: مصدر الطلب في نموذج الالتحاق، واجهة القبول/الانتظار والتجريبية
+  `trial-sessions`، ملف الطالبة والرفع والنقل، صفحة `guardians`، حقول وملف
+  المعلمة، إدارة الحلقات الكاملة، ورفع المستندات للمستخدمين.
+- `docs/STATUS.md` و`docs/DEPLOY-CHECKLIST.md` و`CLAUDE.md`: تحديث المرحلة الثانية و061.
+
+### الاختبارات
+
+- `phase2-smoke` 111/111، `api-smoke` 45/45، `api-modules-smoke` 128/128،
+  `price-admin-smoke` 44/44، `phase1-smoke` 64/64، `node --check`، `npm run build`.
+- فحص متصفح فعلي للإدارة والطالبة ونموذج الالتحاق العام، وتنظيف بيانات الاختبار.
+- لا نشر ولا Migration على الإنتاج؛ 061 محلية فقط.
+
 ## 2026-12-15 (المرحلة الأولى من المواصفات الرسمية: الفجوات، الأدوار المتعددة، الجداول)
 
 ### أُضيف

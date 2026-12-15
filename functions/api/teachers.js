@@ -1,4 +1,4 @@
-import { requirePermission } from "./_auth.js";
+import { requirePermission, requireAuth } from "./_auth.js";
 /**
  * الأوَّابين — Teachers API
  *
@@ -136,6 +136,8 @@ async function getTeacherById(
         email,
         specialization,
         qualifications,
+        riwaya,
+        ijaza,
         experience_years,
         bio,
         notes,
@@ -206,14 +208,19 @@ async function writeAudit(
 export async function onRequestGet(
   context
 ) {
-  const permission = await requirePermission(
-    context.request,
-    context.env,
-    "teachers.read"
-  );
+  const auth = await requireAuth(context.request, context.env);
+  if (!auth.ok) return auth.response;
 
-  if (!permission.ok) {
-    return permission.response;
+  let permission = { ok: true, user: auth.user };
+  const preRole = auth.user?.active_role || auth.user?.role;
+
+  if (preRole !== "teacher") {
+    permission = await requirePermission(
+      context.request,
+      context.env,
+      "teachers.read"
+    );
+    if (!permission.ok) return permission.response;
   }
 
   const db =
@@ -244,11 +251,21 @@ export async function onRequestGet(
       )
     );
 
+  const activeRole = permission.user?.active_role || permission.user?.role;
+
+  if (activeRole === "teacher" && !id) {
+    return error("FORBIDDEN", 403);
+  }
+
   try {
     /*
      * جلب معلم واحد
      */
     if (id) {
+      if (activeRole === "teacher" && Number(id) !== Number(permission.user?.teacher_id)) {
+        return error("FORBIDDEN", 403);
+      }
+
       const teacher =
         await getTeacherById(
           db,
@@ -262,9 +279,69 @@ export async function onRequestGet(
         );
       }
 
+      const circlesRows = await db
+        .prepare(`
+          SELECT c.id, c.name, c.circle_type, c.capacity, c.status,
+                 c.level_name, c.path_name, p.name AS package_name
+          FROM circles c
+          LEFT JOIN packages p ON p.id = c.package_id
+          WHERE c.teacher_id = ?1
+          ORDER BY c.name
+        `)
+        .bind(Number(teacher.id))
+        .all()
+        .catch(() => ({ results: [] }));
+
+      const circles = [];
+      for (const circle of circlesRows.results || []) {
+        const series = await db
+          .prepare(`
+            SELECT start_time, end_time, weekdays_json, recurrence_type, start_date
+            FROM schedule_series
+            WHERE circle_id = ?1 AND status IN ('active','paused')
+          `)
+          .bind(circle.id)
+          .all()
+          .catch(() => ({ results: [] }));
+        const slots = [];
+        for (const row of series.results || []) {
+          let days = [];
+          try {
+            const parsed = JSON.parse(row.weekdays_json || "[]");
+            if (Array.isArray(parsed)) days = parsed.map(Number).filter((d) => d >= 0 && d <= 6);
+          } catch { days = []; }
+          if (!days.length && row.start_date) days = [new Date(`${row.start_date}T00:00:00Z`).getUTCDay()];
+          for (const day of days) slots.push({ weekday: day, start_time: row.start_time, end_time: row.end_time });
+        }
+        const recurring = await db
+          .prepare(`SELECT weekday, start_time, end_time FROM recurring_schedules WHERE circle_id = ?1 AND active = 1`)
+          .bind(circle.id)
+          .all()
+          .catch(() => ({ results: [] }));
+        for (const row of recurring.results || []) {
+          slots.push({ weekday: Number(row.weekday), start_time: row.start_time, end_time: row.end_time });
+        }
+        circles.push({ ...circle, slots });
+      }
+
+      const leaveRows = await db
+        .prepare(`
+          SELECT id, leave_type, start_date, end_date, reason, status, created_at
+          FROM teacher_leave_requests
+          WHERE teacher_id = ?1
+          ORDER BY id DESC LIMIT 20
+        `)
+        .bind(Number(teacher.id))
+        .all()
+        .catch(() => ({ results: [] }));
+
       return json({
         ok: true,
-        data: teacher,
+        data: {
+          ...teacher,
+          circles,
+          leaves: leaveRows.results || [],
+        },
       });
     }
 
@@ -281,6 +358,8 @@ export async function onRequestGet(
         email,
         specialization,
         qualifications,
+        riwaya,
+        ijaza,
         experience_years,
         bio,
         notes,
@@ -292,6 +371,11 @@ export async function onRequestGet(
     `;
 
     const params = [];
+
+    if (activeRole === "teacher") {
+      params.push(Number(permission.user?.teacher_id || 0));
+      sql += ` AND id = ?${params.length}`;
+    }
 
     if (status) {
       if (
@@ -505,6 +589,9 @@ export async function onRequestPost(
   const notes =
     nullable(body.notes);
 
+  const riwaya = nullable(body.riwaya);
+  const ijaza = nullable(body.ijaza);
+
   try {
     /*
      * منع تكرار كود المعلم.
@@ -541,6 +628,8 @@ export async function onRequestPost(
             email,
             specialization,
             qualifications,
+            riwaya,
+            ijaza,
             experience_years,
             bio,
             notes,
@@ -561,7 +650,9 @@ export async function onRequestPost(
             ?10,
             ?11,
             ?12,
-            ?12
+            ?13,
+            ?14,
+            ?14
           )
         `)
         .bind(
@@ -572,6 +663,8 @@ export async function onRequestPost(
           email,
           specialization,
           qualifications,
+          riwaya,
+          ijaza,
           experienceYears,
           bio,
           notes,
@@ -866,6 +959,9 @@ export async function onRequestPatch(
         ? nullable(body.notes)
         : current.notes;
 
+    const riwaya = body.riwaya !== undefined ? nullable(body.riwaya) : current.riwaya;
+    const ijaza = body.ijaza !== undefined ? nullable(body.ijaza) : current.ijaza;
+
     const now =
       new Date().toISOString();
 
@@ -884,7 +980,9 @@ export async function onRequestPatch(
           bio = ?9,
           notes = ?10,
           status = ?11,
-          updated_at = ?12
+          updated_at = ?12,
+          riwaya = ?14,
+          ijaza = ?15
         WHERE id = ?13
       `)
       .bind(
@@ -900,7 +998,9 @@ export async function onRequestPatch(
         notes,
         status,
         now,
-        teacherId
+        teacherId,
+        riwaya,
+        ijaza
       )
       .run();
 

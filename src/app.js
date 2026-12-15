@@ -1597,6 +1597,8 @@ export class App {
       wallet: ["المحفظة والرسوم", "الاشتراك المقدم والأرصدة والأسعار"],
       referrals: ["الإحالات", "الأكواد والخصومات والمكافآت"],
       certificates: ["الشهادات", "شهادات الإتمام والتحقق"],
+      "trial-sessions": ["الحلقات التجريبية", "جدولة الحلقة التجريبية وتسجيل نتيجتها وتوصية المستوى"],
+      guardians: ["أولياء الأمور", "ملف ولي الأمر وربط الأبناء بحسابه"],
       "student-report": ["تقرير طالبة", "ملف واحد شامل مع تصدير PDF"],
       "teacher-report": ["تقرير المعلمات", "الالتزام والأداء والمستحقات"],
       "admin-insights": ["لوحة الإدارة", "أرقام اليوم وما يحتاج تصرفًا"],
@@ -1853,6 +1855,16 @@ export class App {
 
       if (page === "settings") {
         await this.renderSettingsModule(info[0]);
+        return;
+      }
+
+      if (page === "trial-sessions") {
+        await this.renderTrialSessionsModule(info[0]);
+        return;
+      }
+
+      if (page === "guardians") {
+        await this.renderGuardiansModule(info[0]);
         return;
       }
 
@@ -9367,13 +9379,18 @@ export class App {
     const render = () => {
       const typeLabel = {
         individual: "فردية",
-        group: "جماعية"
+        group: "جماعية",
+        pair: "زوجية",
+        azhari: "أزهرية",
+        intensive: "مكثفة"
       };
 
       const statusLabel = {
-        active: "نشطة",
-        inactive: "غير نشطة",
-        full: "مكتملة",
+        active: "مفتوحة",
+        inactive: "مغلقة مؤقتًا",
+        full: "مكتملة (السعة)",
+        completed: "مكتملة",
+        closed: "مغلقة",
         archived: "مؤرشفة"
       };
 
@@ -9408,10 +9425,11 @@ export class App {
                       <th>الحلقة</th>
                       <th>النوع</th>
                       <th>المعلم</th>
-                      <th>السعة</th>
+                      <th>السعة / الطالبات</th>
                       <th>المستوى</th>
                       <th>المسار</th>
                       <th>الحالة</th>
+                      <th>إدارة</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -9420,10 +9438,11 @@ export class App {
                         <td>${this.escape(c.name || "—")}</td>
                         <td>${this.escape(typeLabel[c.circle_type] || c.circle_type || "—")}</td>
                         <td>${this.escape(c.teacher_name || "—")}</td>
-                        <td>${this.escape(c.capacity ?? "—")}</td>
+                        <td>${this.escape(c.enrolled_count ?? 0)} / ${this.escape(c.capacity ?? "—")}</td>
                         <td>${this.escape(c.level_name || "—")}</td>
                         <td>${this.escape(c.path_name || "—")}</td>
                         <td>${this.escape(statusLabel[c.status] || c.status || "—")}</td>
+                        <td><button type="button" class="secondary-button" data-circle-edit="${Number(c.id)}">إدارة</button></td>
                       </tr>
                     `).join("")}
                   </tbody>
@@ -9451,6 +9470,10 @@ export class App {
         "click",
         () => this.openCircleCreationForm(content)
       );
+
+      content.querySelectorAll("[data-circle-edit]").forEach((button) => {
+        button.addEventListener("click", () => this.openCircleEditForm(content, Number(button.dataset.circleEdit)));
+      });
     };
 
     await load();
@@ -9491,6 +9514,9 @@ export class App {
               <select id="circle-type" class="form-input">
                 <option value="group">جماعية</option>
                 <option value="individual">فردية</option>
+                <option value="pair">زوجية</option>
+                <option value="azhari">أزهرية</option>
+                <option value="intensive">مكثفة</option>
               </select>
             </label>
 
@@ -9576,6 +9602,13 @@ export class App {
 
     const packageSelect = box.querySelector("#circle-package");
     const teacherSelect = box.querySelector("#circle-teacher");
+    const typeSelect = box.querySelector("#circle-type");
+    const capacityInput = box.querySelector("#circle-capacity");
+    typeSelect?.addEventListener("change", () => {
+      if (!capacityInput) return;
+      if (typeSelect.value === "individual") capacityInput.value = "1";
+      else if (typeSelect.value === "pair") capacityInput.value = "2";
+    });
 
     packageSelect.innerHTML = `
       <option value="">اختر الباقة</option>
@@ -9657,9 +9690,372 @@ export class App {
     );
   }
 
+  async openCircleEditForm(content, circleId) {
+    const box = content.querySelector("#circle-form-container");
+    if (!box) return;
+
+    box.style.display = "block";
+    box.innerHTML = `<div class="card"><div class="empty-state">جارٍ تحميل الحلقة...</div></div>`;
+
+    try {
+      const [circleResult, packagesResult, teachersResult] = await Promise.all([
+        this.apiGet(`/api/circles?id=${encodeURIComponent(circleId)}`),
+        this.apiGet("/api/packages"),
+        this.apiGet("/api/teachers")
+      ]);
+      const circle = circleResult?.data;
+      if (!circle) throw new Error("الحلقة غير موجودة");
+      const packages = Array.isArray(packagesResult?.packages) ? packagesResult.packages : [];
+      const teachers = Array.isArray(teachersResult?.data) ? teachersResult.data : [];
+
+      const typeLabels = { individual: "فردية", group: "جماعية", pair: "زوجية", azhari: "أزهرية", intensive: "مكثفة" };
+      const statusOptions = [
+        ["active", "مفتوحة"], ["completed", "مكتملة"], ["closed", "مغلقة"],
+        ["inactive", "مغلقة مؤقتًا"], ["full", "مكتملة (السعة)"], ["archived", "مؤرشفة"]
+      ];
+      const dayNames = ["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+
+      box.innerHTML = `
+        <div class="card">
+          <div class="section-heading">
+            <div><span class="eyebrow">إدارة الحلقة #${circle.id}</span><h3>${this.escape(circle.name)}</h3><p>${this.escape(typeLabels[circle.circle_type] || circle.circle_type || "")} · ${(circle.students || []).length} / ${this.escape(circle.capacity ?? "—")} طالبة</p></div>
+            <button type="button" class="secondary-button" id="circle-edit-close">إغلاق</button>
+          </div>
+          <form id="circle-edit-form">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;">
+              <label><span>اسم الحلقة</span><input id="circle-edit-name" class="form-input" required value="${this.escape(circle.name || "")}"></label>
+              <label><span>النوع</span><select id="circle-edit-type" class="form-input">${Object.entries(typeLabels).map(([v,l]) => `<option value="${v}" ${circle.circle_type === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+              <label><span>الباقة</span><select id="circle-edit-package" class="form-input" required>
+                <option value="">اختر الباقة</option>
+                ${packages.filter((p) => p.status === "active" || Number(p.id) === Number(circle.package_id)).map((p) => `<option value="${p.id}" ${Number(circle.package_id) === Number(p.id) ? "selected" : ""}>${this.escape(p.name)}</option>`).join("")}
+              </select></label>
+              <label><span>المعلمة</span><select id="circle-edit-teacher" class="form-input"><option value="">بدون تحديد</option>${teachers.map((t) => `<option value="${t.id}" ${Number(circle.teacher_id) === Number(t.id) ? "selected" : ""}>${this.escape(t.full_name)}</option>`).join("")}</select></label>
+              <label><span>السعة</span><input id="circle-edit-capacity" class="form-input" type="number" min="1" value="${this.escape(circle.capacity ?? "")}"></label>
+              <label><span>الحالة</span><select id="circle-edit-status" class="form-input">${statusOptions.map(([v,l]) => `<option value="${v}" ${circle.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+              <label><span>المستوى</span><input id="circle-edit-level" class="form-input" value="${this.escape(circle.level_name || "")}"></label>
+              <label><span>المسار</span><input id="circle-edit-path" class="form-input" value="${this.escape(circle.path_name || "")}"></label>
+              <label style="grid-column:1/-1;"><span>ملاحظة الجدول</span><textarea id="circle-edit-schedule-note" class="form-input" rows="2">${this.escape(circle.schedule_note || "")}</textarea></label>
+            </div>
+            <div id="circle-edit-error" class="error-message" style="display:none;margin-top:12px;"></div>
+            <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
+              <button type="submit" class="primary-button" id="circle-edit-submit">حفظ التعديلات</button>
+              <button type="button" class="secondary-button" id="circle-edit-cancel">إلغاء</button>
+            </div>
+          </form>
+          <div style="margin-top:16px;">
+            <h4>الطالبات (${(circle.students || []).length})</h4>
+            <div class="dash-list">
+              ${(circle.students || []).length ? circle.students.map((st) => `<div class="dash-row"><div><strong>${this.escape(st.full_name)}</strong><small>${this.escape(st.student_code || "")} · ${this.escape(st.enrollment_status || "")}</small></div></div>`).join("") : `<p class="muted">لا توجد طالبات في الحلقة.</p>`}
+            </div>
+            <h4 style="margin-top:14px;">جدول الحلقة</h4>
+            <div class="dash-list">
+              ${(circle.slots || []).length ? circle.slots.map((slot) => `<div class="dash-row"><div><strong>${dayNames[Number(slot.weekday)] || slot.weekday}</strong><small>${this.escape(slot.start_time || "")} - ${this.escape(slot.end_time || "")}${slot.title ? ` · ${this.escape(slot.title)}` : ""}</small></div></div>`).join("") : `<p class="muted">لا توجد مواعيد مسجلة.</p>`}
+            </div>
+          </div>
+        </div>`;
+
+      const hide = () => { box.style.display = "none"; box.innerHTML = ""; };
+      box.querySelector("#circle-edit-close")?.addEventListener("click", hide);
+      box.querySelector("#circle-edit-cancel")?.addEventListener("click", hide);
+
+      const typeSel = box.querySelector("#circle-edit-type");
+      const capInput = box.querySelector("#circle-edit-capacity");
+      typeSel?.addEventListener("change", () => {
+        if (!capInput) return;
+        if (typeSel.value === "individual") capInput.value = "1";
+        else if (typeSel.value === "pair") capInput.value = "2";
+      });
+
+      box.querySelector("#circle-edit-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const error = box.querySelector("#circle-edit-error");
+        const submit = box.querySelector("#circle-edit-submit");
+        const type = typeSel.value;
+        const pkgValue = box.querySelector("#circle-edit-package").value;
+        error.style.display = "none";
+        submit.disabled = true;
+        submit.textContent = "جارٍ الحفظ...";
+        try {
+          await this.apiPatch("/api/circles", {
+            id: Number(circle.id),
+            name: box.querySelector("#circle-edit-name").value.trim(),
+            circle_type: type,
+            package_id: pkgValue ? Number(pkgValue) : null,
+            teacher_id: box.querySelector("#circle-edit-teacher").value ? Number(box.querySelector("#circle-edit-teacher").value) : null,
+            capacity: type === "individual" ? 1 : Number(capInput.value),
+            level_name: box.querySelector("#circle-edit-level").value.trim() || null,
+            path_name: box.querySelector("#circle-edit-path").value.trim() || null,
+            schedule_note: box.querySelector("#circle-edit-schedule-note").value.trim() || null,
+            status: box.querySelector("#circle-edit-status").value,
+          });
+          alert("تم حفظ تعديلات الحلقة");
+          hide();
+          content.querySelector("#circle-refresh")?.click();
+        } catch (errorValue) {
+          error.textContent = errorValue?.message || "تعذر حفظ التعديلات.";
+          error.style.display = "block";
+          submit.disabled = false;
+          submit.textContent = "حفظ التعديلات";
+        }
+      });
+    } catch (error) {
+      box.innerHTML = `<div class="card"><div class="empty-state"><h3>تعذر تحميل الحلقة</h3><p>${this.escape(error?.message || "")}</p></div></div>`;
+    }
+  }
+
+  async renderTrialSessionsModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    const isStaff = this.isStaff();
+    let teachers = [];
+
+    if (isStaff) {
+      try {
+        const result = await this.apiGet("/api/teachers");
+        teachers = Array.isArray(result?.data) ? result.data : [];
+      } catch { teachers = []; }
+    }
+
+    const message = { html: "" };
+
+    const load = async () => {
+      content.innerHTML = `
+        <div class="section-heading">
+          <div><span class="eyebrow">القبول والتجريب</span><h3>${this.escape(title)}</h3><p>الحلقة التجريبية للمسار الفردي فقط: الإدارة تحدد الموعد، والمعلمة تسجل النتيجة وتوصية المستوى، ثم تبني الإدارة القبول عليها.</p></div>
+          <button class="secondary-button" id="trial-refresh" type="button">تحديث</button>
+        </div>
+        <div id="trial-message">${message.html}</div>
+        <div id="trial-list"><div class="empty-state">جارٍ التحميل...</div></div>
+      `;
+      content.querySelector("#trial-refresh")?.addEventListener("click", () => load());
+
+      const list = content.querySelector("#trial-list");
+      const msg = content.querySelector("#trial-message");
+
+      try {
+        const result = await this.apiGet("/api/admissions?scope=trial");
+        const rows = Array.isArray(result?.data) ? result.data : [];
+
+        if (!rows.length) {
+          list.innerHTML = `<div class="empty-state"><h3>لا توجد طلبات فردية</h3><p>طلبات الحلقة التجريبية تظهر هنا بعد تقديم طلب مسار فردي.</p></div>`;
+          return;
+        }
+
+        list.innerHTML = rows.map((row) => {
+          const scheduled = Boolean(row.trial_session_id);
+          const completed = row.admission_test_status === "completed";
+          const isAssignedTeacher = this.hasRole("teacher") && Number(this.user?.teacher_id) === Number(row.trial_teacher_id || row.trial_session_teacher_id);
+          const canRecord = isStaff || isAssignedTeacher;
+          return `
+            <section class="content-card" style="margin-top:12px;" data-trial-id="${row.id}">
+              <div class="section-heading">
+                <div>
+                  <span class="eyebrow">طلب فردي · ${this.escape(row.reference_code || "")}</span>
+                  <h4>${this.escape(row.full_name)}</h4>
+                  <p>${this.escape(row.phone || "—")} · العمر: ${this.escape(String(row.age ?? "—"))} · المحفوظ: ${this.escape(String(row.memorized_juz ?? "—"))} جزء · مستوى القرآن: ${this.escape(row.reading_level || "—")} · التجويد: ${this.escape(row.tajweed_level || "—")}</p>
+                </div>
+                <span class="status-pill">${this.escape(row.decision_status || "pending")} · ${this.escape(completed ? "اكتملت التجريبية" : scheduled ? "مجدولة" : "بانتظار موعد")}</span>
+              </div>
+              ${scheduled ? `<p><strong>موعد التجريبية:</strong> ${this.escape(row.trial_scheduled_for || [row.trial_date, row.trial_start_time, row.trial_end_time].filter(Boolean).join(" "))} · <strong>المعلمة:</strong> ${this.escape(row.trial_teacher_name || "—")}</p>` : `<p class="muted">لم يُحدد موعد الحلقة التجريبية بعد.</p>`}
+              ${completed ? `<p><strong>النتيجة:</strong> ${this.escape(row.trial_result || "—")} · <strong>التوصية:</strong> ${this.escape(row.trial_recommendation || "—")}${row.proposed_level_id ? ` · <strong>المستوى المقترح:</strong> ${this.escape(String(row.proposed_level_id))}` : ""}</p>` : ""}
+
+              ${isStaff && !completed ? `
+                <form class="trial-schedule-form" data-id="${row.id}" style="margin-top:12px;border-top:1px solid #e5ece8;padding-top:12px;">
+                  <strong>تحديد موعد الحلقة التجريبية</strong>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px;">
+                    <select name="teacher_id" class="form-input" required>${teachers.map((t) => `<option value="${t.id}" ${Number(row.trial_teacher_id) === Number(t.id) ? "selected" : ""}>${this.escape(t.full_name)}</option>`).join("")}</select>
+                    <input name="session_date" type="date" class="form-input" required value="${this.escape(row.trial_date || "")}">
+                    <input name="start_time" type="time" class="form-input" required value="${this.escape(row.trial_start_time || "")}">
+                    <input name="end_time" type="time" class="form-input" required value="${this.escape(row.trial_end_time || "")}">
+                    <button type="submit" class="primary-button">${scheduled ? "تحديث الموعد" : "جدولة التجريبية"}</button>
+                  </div>
+                </form>` : ""}
+
+              ${canRecord && !completed ? `
+                <form class="trial-result-form" data-id="${row.id}" style="margin-top:12px;border-top:1px solid #e5ece8;padding-top:12px;">
+                  <strong>نتيجة الحلقة التجريبية وتوصية المستوى</strong>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px;">
+                    <input name="result" class="form-input" placeholder="النتيجة (مثال: جيدة جدًا)" required>
+                    <input name="recommendation" class="form-input" placeholder="التوصية (مثال: الحلقة المتوسطة)" required>
+                    <input name="proposed_level_id" class="form-input" type="number" min="1" placeholder="رقم المستوى المقترح">
+                    <input name="notes" class="form-input" placeholder="ملاحظات">
+                    <button type="submit" class="primary-button">تسجيل النتيجة</button>
+                  </div>
+                </form>` : ""}
+
+              ${isStaff && completed && row.status !== "converted" && !["accepted", "rejected"].includes(row.decision_status) ? `<button type="button" class="primary-button" style="margin-top:10px;" data-trial-accept="${row.id}">قبول الطلب وتحويله لطالبة</button>` : ""}
+            </section>`;
+        }).join("");
+
+        list.querySelectorAll(".trial-schedule-form").forEach((form) => {
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const data = new FormData(form);
+            try {
+              await this.apiPatch(`/api/admissions?id=${form.dataset.id}`, {
+                action: "schedule-trial",
+                teacher_id: Number(data.get("teacher_id")),
+                session_date: data.get("session_date"),
+                start_time: data.get("start_time"),
+                end_time: data.get("end_time"),
+              });
+              message.html = `<div class="quick-strip">تم تحديد موعد الحلقة التجريبية.</div>`;
+              await load();
+            } catch (error) {
+              msg.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر تحديد الموعد.")}</div>`;
+            }
+          });
+        });
+
+        list.querySelectorAll(".trial-result-form").forEach((form) => {
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const data = new FormData(form);
+            try {
+              await this.apiPatch(`/api/admissions?id=${form.dataset.id}`, {
+                action: "trial-result",
+                result: data.get("result"),
+                recommendation: data.get("recommendation"),
+                proposed_level_id: data.get("proposed_level_id") || null,
+                notes: data.get("notes") || null,
+              });
+              message.html = `<div class="quick-strip">تم تسجيل نتيجة الحلقة التجريبية.</div>`;
+              await load();
+            } catch (error) {
+              msg.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر تسجيل النتيجة.")}</div>`;
+            }
+          });
+        });
+
+        list.querySelectorAll("[data-trial-accept]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            if (!confirm("قبول الطلب وتحويله إلى حساب وطالبة؟")) return;
+            button.disabled = true;
+            try {
+              const result = await this.apiPatch(`/api/admissions?id=${button.dataset.trialAccept}`, { action: "convert" });
+              const password = result?.data?.temporary_password;
+              message.html = `<div class="quick-strip">تم القبول.${password ? ` كلمة المرور المؤقتة: <strong>${this.escape(password)}</strong>` : ""}</div>`;
+              await load();
+            } catch (error) {
+              msg.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر القبول.")}</div>`;
+            }
+          });
+        });
+      } catch (error) {
+        list.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الطلبات التجريبية</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    await load();
+  }
+
+  async renderGuardiansModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+
+    const isStaff = this.isStaff();
+    const isGuardian = this.hasRole("guardian");
+    let students = [];
+
+    if (isStaff) {
+      try {
+        const result = await this.apiGet("/api/students");
+        students = Array.isArray(result?.data) ? result.data : [];
+      } catch { students = []; }
+    }
+
+    const message = { html: "" };
+
+    const load = async () => {
+      content.innerHTML = `
+        <div class="section-heading">
+          <div><span class="eyebrow">ملفات أولياء الأمور</span><h3>${this.escape(isGuardian ? "ملفي وأبنائي" : title)}</h3><p>حساب ولي أمر واحد يجمع كل الأبناء في مكان واحد.</p></div>
+          <button class="secondary-button" id="guardians-refresh" type="button">تحديث</button>
+        </div>
+        <div id="guardian-message">${message.html}</div>
+        ${isStaff ? `
+          <div class="content-card" style="margin-top:12px;">
+            <div class="section-heading"><div><span class="eyebrow">ربط حساب</span><h4>إنشاء/ربط ولي أمر بطالبة</h4></div></div>
+            <form id="guardian-create-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
+              <input name="full_name" class="form-input" placeholder="اسم ولي الأمر" required>
+              <input name="phone" class="form-input" placeholder="هاتف ولي الأمر" required>
+              <input name="email" class="form-input" type="email" placeholder="البريد (اختياري)">
+              <input name="relationship" class="form-input" placeholder="صلة القرابة (الأم/الأب)">
+              <select name="student_id" class="form-input" required>
+                <option value="">اختاري الطالبة</option>
+                ${students.map((s) => `<option value="${s.id}">${this.escape(s.full_name)} — ${this.escape(s.student_code || "")}</option>`).join("")}
+              </select>
+              <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" name="is_primary"> ولي أمر رئيسي</label>
+              <button type="submit" class="primary-button">حفظ وربط</button>
+            </form>
+          </div>` : ""}
+        <div id="guardian-list"><div class="empty-state">جارٍ التحميل...</div></div>
+      `;
+
+      content.querySelector("#guardians-refresh")?.addEventListener("click", () => load());
+      const list = content.querySelector("#guardian-list");
+      const msg = content.querySelector("#guardian-message");
+
+      content.querySelector("#guardian-create-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        try {
+          const result = await this.apiPost("/api/guardians?action=create", {
+            full_name: data.get("full_name"),
+            phone: data.get("phone"),
+            email: data.get("email") || null,
+            relationship: data.get("relationship") || null,
+            student_id: Number(data.get("student_id")),
+            is_primary: data.get("is_primary") === "on",
+          });
+          const pwd = result?.data?.temporary_password;
+          message.html = `<div class="quick-strip">تم حفظ ولي الأمر وربطه بالطالبة.${pwd ? ` كلمة المرور المؤقتة: <strong>${this.escape(pwd)}</strong>` : ""}</div>`;
+          await load();
+        } catch (error) {
+          msg.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر حفظ ولي الأمر.")}</div>`;
+        }
+      });
+
+      try {
+        const result = await this.apiGet("/api/guardians");
+        const rows = Array.isArray(result?.data) ? result.data : [];
+
+        if (!rows.length) {
+          list.innerHTML = `<div class="empty-state"><h3>لا توجد ملفات أولياء أمور</h3></div>`;
+          return;
+        }
+
+        list.innerHTML = rows.map((guardian) => `
+          <section class="content-card" style="margin-top:12px;">
+            <div class="section-heading">
+              <div><span class="eyebrow">ولي أمر #${guardian.id}</span><h4>${this.escape(guardian.full_name)}</h4><p>${this.escape(guardian.phone || "—")}${guardian.email ? ` · ${this.escape(guardian.email)}` : ""}${guardian.relationship ? ` · ${this.escape(guardian.relationship)}` : ""}</p></div>
+              <span class="status-pill">${Number(guardian.children_count || 0)} أبناء</span>
+            </div>
+            <div class="dash-list">
+              ${(guardian.children || []).length ? (guardian.children || []).map((child) => `<div class="dash-row"><div><strong>${this.escape(child.full_name)}</strong><small>${this.escape(child.student_code || "")} · ${this.escape((child.circles || []).map((c) => c.name).join("، ") || "لا حلقات")}</small></div><span class="status-pill">${child.is_primary ? "رئيسي" : "مرتبط"}</span></div>`).join("") : `<p class="muted">لا يوجد أبناء مرتبطون بعد.</p>`}
+            </div>
+          </section>`).join("");
+      } catch (error) {
+        list.innerHTML = `<div class="empty-state"><h3>تعذر تحميل أولياء الأمور</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    await load();
+  }
+
   async renderStudentsModule(title) {
     const content = this.root.querySelector("#module-live-content");
     if (!content) return;
+
+    const isStaff = this.isStaff();
+    const isStudent = this.hasRole("student") && !isStaff;
+    const isGuardian = this.hasRole("guardian") && !isStaff;
+    const canProfile = isStaff || isStudent || isGuardian;
+    const canManage = isStaff;
+
+    if (isStudent) title = "ملفي";
+    else if (isGuardian) title = "أبنائي";
 
     let students = [];
 
@@ -9711,13 +10107,13 @@ export class App {
                 <strong>${students.length}</strong>
               </div>
 
-              <button
+              ${canManage ? `<button
                 class="primary-button students-add-button"
                 type="button"
                 id="student-new"
               >
-                ＋ إضافة طالب
-              </button>
+                ＋ إضافة طالبة
+              </button>` : ""}
             </div>
           </div>
 
@@ -9827,13 +10223,16 @@ export class App {
                             </td>
 
                             <td class="student-action-cell">
-                              <button
-                                class="secondary-button student-edit-button"
-                                type="button"
-                                data-student-edit="${Number(student.id)}"
-                              >
-                                تعديل
-                              </button>
+                              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                ${canProfile ? `<button class="secondary-button" type="button" data-student-profile="${Number(student.id)}">الملف الكامل</button>` : ""}
+                                ${canManage ? `<button
+                                  class="secondary-button student-edit-button"
+                                  type="button"
+                                  data-student-edit="${Number(student.id)}"
+                                >
+                                  تعديل
+                                </button>` : ""}
+                              </div>
                             </td>
                           </tr>
                         `).join("")}
@@ -9898,13 +10297,14 @@ export class App {
 
                         </div>
 
-                        <button
+                        ${canProfile ? `<button class="primary-button" type="button" data-student-profile="${Number(student.id)}">عرض الملف الكامل</button>` : ""}
+                        ${canManage ? `<button
                           class="primary-button student-mobile-edit"
                           type="button"
                           data-student-edit="${Number(student.id)}"
                         >
                           تعديل بيانات الطالب
-                        </button>
+                        </button>` : ""}
 
                       </article>
                     `).join("")}
@@ -9969,6 +10369,14 @@ export class App {
       });
 
       this.root
+        .querySelectorAll("[data-student-profile]")
+        .forEach((button) => {
+          button.addEventListener("click", () => {
+            this.renderStudentProfile(Number(button.dataset.studentProfile));
+          });
+        });
+
+      this.root
         .querySelectorAll("[data-student-edit]")
         .forEach((button) => {
           button.addEventListener("click", () => {
@@ -10006,6 +10414,154 @@ export class App {
           "click",
           () => this.renderStudentsModule(title)
         );
+    }
+  }
+
+  async renderStudentProfile(studentId) {
+    const container = this.root.querySelector("#student-form-container");
+    if (!container) return;
+
+    const isStaff = this.isStaff();
+    container.style.display = "block";
+    container.innerHTML = `<div class="card" style="margin:16px 0;"><div class="empty-state">جارٍ تحميل الملف الكامل...</div></div>`;
+
+    try {
+      const result = await this.apiGet(`/api/students?id=${encodeURIComponent(studentId)}`);
+      const student = result?.data;
+      if (!student || Array.isArray(student)) throw new Error("الطالبة غير متاحة");
+
+      let allCircles = [];
+      if (isStaff) {
+        try {
+          const circlesResult = await this.apiGet("/api/circles");
+          allCircles = Array.isArray(circlesResult?.data) ? circlesResult.data : [];
+        } catch { allCircles = []; }
+      }
+
+      const circleRows = (student.circles || []).map((circle) => {
+        const slots = (circle.slots || []).map((slot) => `${["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][Number(slot.weekday)] || slot.weekday} ${slot.start_time || ""}-${slot.end_time || ""}`).join(" · ");
+        return `<div class="dash-row"><div><strong>${this.escape(circle.name)}</strong><small>${this.escape(circle.circle_type || "")} · المعلمة: ${this.escape(circle.teacher_name || "—")} · الحالة: ${this.escape(circle.status || "—")}${slots ? ` · المواعيد: ${this.escape(slots)}` : ""}</small></div><span class="status-pill">${this.escape(circle.start_date || "")}</span></div>`;
+      }).join("") || `<p class="muted">لا توجد حلقات مرتبطة.</p>`;
+
+      const guardianRows = (student.guardians || []).map((g) => `<div class="dash-row"><div><strong>${this.escape(g.full_name)}</strong><small>${this.escape(g.relationship || "—")} · ${this.escape(g.phone || "—")}${g.email ? ` · ${this.escape(g.email)}` : ""}</small></div><span class="status-pill">${g.is_primary ? "رئيسي" : "مرتبط"}</span></div>`).join("") || `<p class="muted">${this.escape(student.guardian_name || "لا يوجد ولي أمر مسجل")} ${this.escape(student.guardian_phone || "")}</p>`;
+
+      const transferRows = (student.transfers || []).map((t) => `<div class="dash-row"><div><strong>${this.escape(t.from_circle_name || "—")} ← ${this.escape(t.to_circle_name || "—")}</strong><small>${this.escape(t.effective_date || t.transfer_date || "")} · السبب: ${this.escape(t.reason || "—")}</small></div></div>`).join("") || `<p class="muted">لا يوجد سجل نقل.</p>`;
+
+      const docRows = (student.documents || []).map((d) => `<div class="dash-row"><div><strong>${this.escape(d.title || d.document_type || "مستند")}</strong><small>${this.escape(d.document_type || "")} · ${this.escape(d.status || "")} · ${this.escape(d.created_at || "")}</small></div>${d.url ? `<a class="secondary-button" href="${this.escape(d.url)}" target="_blank" rel="noopener">فتح</a>` : ""}</div>`).join("") || `<p class="muted">لا توجد مستندات مرفوعة.</p>`;
+
+      const sponsorship = student.sponsorship || null;
+      const subscription = student.subscription || null;
+      const activeCircleIds = new Set((student.circles || []).map((c) => Number(c.id)));
+      const targetOptions = allCircles.filter((c) => !activeCircleIds.has(Number(c.id)) && ["active","full"].includes(String(c.status || "active")));
+
+      container.innerHTML = `
+        <div class="card" style="margin:16px 0;padding:18px;">
+          <div class="section-heading">
+            <div>
+              <span class="eyebrow">ملف الطالبة · ${this.escape(student.student_code || "")}</span>
+              <h3>${this.escape(student.full_name)}</h3>
+              <p>${this.escape(student.phone || "—")}${student.email ? ` · ${this.escape(student.email)}` : ""} · الحالة: ${this.escape(student.status || "—")}</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${isStaff ? `<button class="primary-button" id="profile-edit" type="button">تعديل البيانات</button>` : ""}
+              <button class="secondary-button" id="profile-close" type="button">إغلاق</button>
+            </div>
+          </div>
+
+          <div class="dash-list" style="margin-top:12px;">
+            <div class="dash-row"><div><strong>البيانات الأساسية</strong><small>النوع: ${this.escape(student.gender || "—")} · الميلاد: ${this.escape(student.birth_date || "—")} · صفة ولي الأمر: ${this.escape(student.guardian_relationship || "—")} · المستوى التعليمي: ${this.escape(student.educational_level || "—")}</small></div></div>
+            <div class="dash-row"><div><strong>المستوى والحفظ</strong><small>مستوى القرآن: ${this.escape(student.quran_level || "—")} · التجويد: ${this.escape(student.tajweed_level || "—")} · محفوظ: ${this.escape(String(student.memorized_juz ?? "—"))} جزء / ${this.escape(String(student.memorized_surahs_count ?? "—"))} سورة · مراجَع: ${this.escape(String(student.reviewed_juz ?? "—"))} جزء</small></div></div>
+          </div>
+
+          <h4 style="margin-top:16px;">الحلقات والجدول</h4>
+          <div class="dash-list">${circleRows}</div>
+
+          <h4 style="margin-top:16px;">ولي الأمر</h4>
+          <div class="dash-list">${guardianRows}</div>
+
+          <h4 style="margin-top:16px;">الكفالة والاشتراك</h4>
+          <div class="dash-list">
+            <div class="dash-row"><div><strong>الكفالة</strong><small>${sponsorship ? `${this.escape(sponsorship.sponsor_name || sponsorship.full_name || "كفيل")} · ${this.escape(sponsorship.status || "")} · ${this.escape(sponsorship.start_date || "")}` : "لا توجد كفالة"}</small></div></div>
+            <div class="dash-row"><div><strong>الاشتراك</strong><small>${subscription ? `${this.escape(subscription.package_name || "باقة")} · ${this.escape(subscription.status || "")} · ${this.escape(String(subscription.amount ?? subscription.price ?? ""))} ${this.escape(subscription.currency || "")}` : "لا يوجد اشتراك"}</small></div></div>
+          </div>
+
+          <h4 style="margin-top:16px;">سجل النقل الموحد</h4>
+          <div class="dash-list">${transferRows}</div>
+          ${isStaff ? `
+            <form id="profile-transfer-form" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+              <select name="to_circle_id" class="form-input" required><option value="">الحلقة الجديدة</option>${targetOptions.map((c) => `<option value="${c.id}">${this.escape(c.name)} (${this.escape(c.status || "")})</option>`).join("")}</select>
+              <input name="effective_date" type="date" class="form-input" required value="${new Date().toISOString().slice(0,10)}">
+              <input name="reason" class="form-input" placeholder="سبب النقل (مطلوب)" required>
+              <button type="submit" class="primary-button">نقل الطالبة</button>
+            </form>` : ""}
+
+          <h4 style="margin-top:16px;">المستندات</h4>
+          <div class="dash-list">${docRows}</div>
+          <form id="profile-upload-form" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+            <input name="file" type="file" class="form-input" accept="application/pdf,image/png,image/jpeg,image/webp" required>
+            <select name="document_type" class="form-input">
+              <option value="student_document">مستند الطالبة</option>
+              <option value="guardian_photo">صورة ولي الأمر</option>
+              <option value="acceptance_proof">إثبات القبول</option>
+              <option value="other">أخرى</option>
+            </select>
+            <input name="title" class="form-input" placeholder="عنوان المستند" required>
+            <button type="submit" class="primary-button">رفع المستند</button>
+          </form>
+          <p class="muted" style="margin-top:6px;">المسموح: PDF أو PNG/JPG/WebP، بحد أقصى 20 ميجابايت.</p>
+        </div>`;
+
+      container.querySelector("#profile-close")?.addEventListener("click", () => {
+        container.style.display = "none";
+        container.innerHTML = "";
+      });
+      container.querySelector("#profile-edit")?.addEventListener("click", () => {
+        this.renderStudentForm(studentId);
+      });
+
+      container.querySelector("#profile-upload-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        data.append("student_id", String(studentId));
+        if (!data.get("title")) data.set("title", data.get("document_type") || "مستند");
+        const button = form.querySelector("button[type=submit]");
+        if (button) button.disabled = true;
+        try {
+          const response = await fetch("/api/uploads", { method: "POST", credentials: "include", body: data });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || payload.success === false) {
+            throw new Error(payload?.error?.message || payload?.message || payload?.error || "تعذر رفع المستند");
+          }
+          alert("تم رفع المستند بنجاح");
+          await this.renderStudentProfile(studentId);
+        } catch (error) {
+          alert(error?.message || "تعذر رفع المستند");
+          if (button) button.disabled = false;
+        }
+      });
+
+      container.querySelector("#profile-transfer-form")?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        try {
+          const fromCircleId = Number((student.circles || [])[0]?.id || 0);
+          if (!fromCircleId) throw new Error("الطالبة غير مرتبطة بحلقة حالية");
+          await this.apiPost("/api/transfers", {
+            student_id: Number(studentId),
+            from_circle_id: fromCircleId,
+            to_circle_id: Number(data.get("to_circle_id")),
+            effective_date: data.get("effective_date"),
+            reason: data.get("reason"),
+          });
+          alert("تم نقل الطالبة وتسجيل العملية في السجل");
+          await this.renderStudentProfile(studentId);
+        } catch (error) {
+          alert(error?.message || "تعذر نقل الطالبة");
+        }
+      });
+    } catch (error) {
+      container.innerHTML = `<div class="card" style="margin:16px 0;"><div class="empty-state"><h3>تعذر تحميل ملف الطالبة</h3><p>${this.escape(error?.message || "")}</p></div></div>`;
     }
   }
 
@@ -10192,6 +10748,36 @@ export class App {
             </div>
 
             <div>
+              <label for="student-guardian-relationship">صفة ولي الأمر</label>
+              <input id="student-guardian-relationship" class="form-input" type="text" name="guardian_relationship" value="${value("guardian_relationship")}" placeholder="الأم / الأب / الأخ">
+            </div>
+
+            <div>
+              <label for="student-quran-level">مستوى القرآن</label>
+              <input id="student-quran-level" class="form-input" type="text" name="quran_level" value="${value("quran_level")}" placeholder="مبتدئة / متوسطة / متقدمة">
+            </div>
+
+            <div>
+              <label for="student-tajweed-level">مستوى التجويد</label>
+              <input id="student-tajweed-level" class="form-input" type="text" name="tajweed_level" value="${value("tajweed_level")}" placeholder="أساسيات / متقدم">
+            </div>
+
+            <div>
+              <label for="student-memorized-juz">عدد الأجزاء المحفوظة</label>
+              <input id="student-memorized-juz" class="form-input" type="number" min="0" max="30" name="memorized_juz" value="${student?.memorized_juz ?? ""}">
+            </div>
+
+            <div>
+              <label for="student-memorized-surahs">عدد السور المحفوظة</label>
+              <input id="student-memorized-surahs" class="form-input" type="number" min="0" max="114" name="memorized_surahs_count" value="${student?.memorized_surahs_count ?? ""}">
+            </div>
+
+            <div>
+              <label for="student-reviewed-juz">عدد الأجزاء المراجَعة</label>
+              <input id="student-reviewed-juz" class="form-input" type="number" min="0" max="30" name="reviewed_juz" value="${student?.reviewed_juz ?? ""}">
+            </div>
+
+            <div>
               <label for="student-status">الحالة</label>
               <select
                 id="student-status"
@@ -10323,6 +10909,24 @@ export class App {
 
         educational_level:
           String(formData.get("educational_level") || "").trim() || null,
+
+        guardian_relationship:
+          String(formData.get("guardian_relationship") || "").trim() || null,
+
+        quran_level:
+          String(formData.get("quran_level") || "").trim() || null,
+
+        tajweed_level:
+          String(formData.get("tajweed_level") || "").trim() || null,
+
+        memorized_juz:
+          formData.get("memorized_juz") === "" ? null : Number(formData.get("memorized_juz")),
+
+        memorized_surahs_count:
+          formData.get("memorized_surahs_count") === "" ? null : Number(formData.get("memorized_surahs_count")),
+
+        reviewed_juz:
+          formData.get("reviewed_juz") === "" ? null : Number(formData.get("reviewed_juz")),
 
         notes:
           String(formData.get("notes") || "").trim() || null,
@@ -10760,8 +11364,24 @@ export class App {
           <div style="margin-top:16px;">
             <h4>البيانات المهنية</h4>
             <p><strong>المؤهلات:</strong> ${esc(teacher.qualifications)}</p>
+            <p><strong>الرواية:</strong> ${esc(teacher.riwaya)}</p>
+            <p><strong>الإجازة:</strong> ${esc(teacher.ijaza)}</p>
             <p><strong>نبذة:</strong> ${esc(teacher.bio)}</p>
             <p><strong>ملاحظات إدارية:</strong> ${esc(teacher.notes)}</p>
+          </div>
+
+          <div style="margin-top:16px;">
+            <h4>الحلقات والجدول</h4>
+            <div class="dash-list">
+              ${(teacher.circles || []).length ? (teacher.circles || []).map((circle) => {
+                const slotText = (circle.slots || []).map((slot) => `${["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][Number(slot.weekday)] || slot.weekday} ${slot.start_time || ""}-${slot.end_time || ""}`).join(" · ");
+                return `<div class="dash-row"><div><strong>${esc(circle.name)}</strong><small>${esc(circle.circle_type || "")} · ${esc(circle.status || "")}${slotText ? ` · ${esc(slotText)}` : ""}</small></div></div>`;
+              }).join("") : `<p class="muted">لا توجد حلقات مسندة.</p>`}
+            </div>
+            <h4 style="margin-top:12px;">الإجازات</h4>
+            <div class="dash-list">
+              ${(teacher.leaves || []).length ? (teacher.leaves || []).map((leave) => `<div class="dash-row"><div><strong>${esc(leave.leave_type || "إجازة")}</strong><small>${esc(leave.start_date || "")} ← ${esc(leave.end_date || "")}</small></div><span class="status-pill">${esc(leave.status || "")}</span></div>`).join("") : `<p class="muted">لا توجد إجازات مسجلة.</p>`}
+            </div>
           </div>
 
           <div
@@ -11994,6 +12614,16 @@ export class App {
               >${value("qualifications")}</textarea>
             </div>
 
+            <div>
+              <label for="teacher-riwaya">الرواية</label>
+              <input id="teacher-riwaya" class="form-input" type="text" name="riwaya" value="${value("riwaya")}" placeholder="مثال: حفص عن عاصم">
+            </div>
+
+            <div>
+              <label for="teacher-ijaza">الإجازة</label>
+              <input id="teacher-ijaza" class="form-input" type="text" name="ijaza" value="${value("ijaza")}" placeholder="جهة الإجازة أو نصها">
+            </div>
+
             <div style="grid-column:1/-1;">
               <label for="teacher-bio">نبذة</label>
               <textarea
@@ -12110,6 +12740,16 @@ export class App {
           qualifications:
             String(
               formData.get("qualifications") || ""
+            ).trim() || null,
+
+          riwaya:
+            String(
+              formData.get("riwaya") || ""
+            ).trim() || null,
+
+          ijaza:
+            String(
+              formData.get("ijaza") || ""
             ).trim() || null,
 
           experience_years:
@@ -13433,20 +14073,70 @@ export class App {
     const content = this.root.querySelector("#module-live-content");
     if (!content) return;
 
-    const result = await this.apiGet("/api/documents");
-    const rows = result?.documents || result?.data || [];
+    const isSponsorOnly = this.hasRole("sponsor") && !this.isStaff() && !this.hasRole("teacher") && !this.hasRole("student") && !this.hasRole("guardian");
+    const canSelectStudent = this.isStaff() || this.hasRole("teacher") || this.hasRole("guardian");
+
+    let rows = [];
+    let uploadsMode = false;
+    let students = [];
+    let storageInfo = null;
+
+    try {
+      if (isSponsorOnly) {
+        const result = await this.apiGet("/api/documents");
+        rows = result?.documents || result?.data || [];
+      } else {
+        uploadsMode = true;
+        const result = await this.apiGet("/api/uploads?action=list");
+        rows = result?.data || [];
+      }
+    } catch (error) {
+      rows = [];
+    }
+
+    if (uploadsMode) {
+      try {
+        const info = await this.apiGet("/api/uploads?action=info");
+        storageInfo = info?.data || null;
+      } catch { storageInfo = null; }
+      if (canSelectStudent) {
+        try {
+          const studentsResult = await this.apiGet("/api/students");
+          students = Array.isArray(studentsResult?.data) ? studentsResult.data : [];
+        } catch { students = []; }
+      }
+    }
 
     content.innerHTML = `
       <div class="section-heading">
         <div>
           <span class="eyebrow">المستندات</span>
           <h3>${this.escape(title)}</h3>
-          <p>المستندات المتاحة لحسابك: <strong>${rows.length}</strong></p>
+          <p>المستندات المتاحة لحسابك: <strong>${rows.length}</strong>${storageInfo ? ` · التخزين الحالي: ${this.escape(storageInfo.provider === "r2" ? "R2" : "محلي")} · الحد الأقصى: ${this.escape(String(Math.round((storageInfo.max_bytes || 20971520) / 1048576)))} ميجابايت` : ""}</p>
         </div>
         <button class="secondary-button" id="refresh-module" type="button">
           تحديث
         </button>
       </div>
+
+      ${uploadsMode ? `
+        <div class="content-card" style="margin-bottom:14px;">
+          <div class="section-heading"><div><span class="eyebrow">رفع آمن</span><h4>رفع مستند جديد</h4><p>المسموح: PDF أو PNG/JPG/WebP، بحد أقصى 20 ميجابايت.</p></div></div>
+          <form id="documents-upload-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
+            <input name="file" type="file" class="form-input" accept="application/pdf,image/png,image/jpeg,image/webp" required>
+            <select name="document_type" class="form-input">
+              <option value="student_document">مستند الطالبة</option>
+              <option value="guardian_photo">صورة ولي الأمر</option>
+              <option value="acceptance_proof">إثبات القبول</option>
+              ${this.isStaff() ? `<option value="teacher_document">مستند معلمة</option><option value="certificate">شهادة</option>` : ""}
+              <option value="other">أخرى</option>
+            </select>
+            <input name="title" class="form-input" placeholder="عنوان المستند" required>
+            ${canSelectStudent ? `<select name="student_id" class="form-input"><option value="">بدون ربط بطالبة</option>${students.map((s) => `<option value="${s.id}">${this.escape(s.full_name)} — ${this.escape(s.student_code || "")}</option>`).join("")}</select>` : ""}
+            <button type="submit" class="primary-button">رفع المستند</button>
+          </form>
+          <div id="documents-upload-message" style="margin-top:8px;"></div>
+        </div>` : ""}
 
       <div class="table-wrap">
         ${
@@ -13460,6 +14150,7 @@ export class App {
                     <th>التخزين</th>
                     <th>الحالة</th>
                     <th>التاريخ</th>
+                    <th>فتح</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -13467,13 +14158,14 @@ export class App {
                     <tr>
                       <td>${this.escape(row.title || row.file_name || "—")}</td>
                       <td>${this.escape(row.document_type || "—")}</td>
-                      <td>${this.escape(row.storage_type || "—")}</td>
+                      <td>${this.escape(row.storage_type || row.storage_provider || "—")}</td>
                       <td>
                         <span class="status-pill">
                           ${this.escape(row.status || "—")}
                         </span>
                       </td>
                       <td>${this.escape(row.created_at || "—")}</td>
+                      <td>${uploadsMode ? `<a class="secondary-button" href="${this.escape(row.url || `/api/uploads?action=file&id=${row.id}`)}" target="_blank" rel="noopener">فتح</a>` : "—"}</td>
                     </tr>
                   `).join("")}
                 </tbody>
@@ -13494,6 +14186,27 @@ export class App {
       "click",
       () => this.renderModule("documents")
     );
+
+    content.querySelector("#documents-upload-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const data = new FormData(form);
+      if (!data.get("student_id")) data.delete("student_id");
+      const button = form.querySelector("button[type=submit]");
+      if (button) button.disabled = true;
+      const msg = content.querySelector("#documents-upload-message");
+      try {
+        const response = await fetch("/api/uploads", { method: "POST", credentials: "include", body: data });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.success === false) {
+          throw new Error(payload?.error?.message || payload?.message || payload?.error || "تعذر رفع المستند");
+        }
+        await this.renderDocumentsModule(title);
+      } catch (error) {
+        if (msg) msg.innerHTML = `<div class="error-message">${this.escape(error?.message || "تعذر رفع المستند")}</div>`;
+        if (button) button.disabled = false;
+      }
+    });
   }
 
   async renderTestsModule(title) {
@@ -16863,8 +17576,10 @@ export class App {
       ["schedule", "الجدول", "مركز الجدول والمواعيد", true],
       ["timetable", "الجداول", "اليومي والأسبوعي وجدول الإدارة", this.isStaff() || this.hasRole("teacher") || this.hasRole("student") || this.hasRole("guardian")],
       ["individual-booking", "الحجز الفردي", "احجز جلسة فردية", this.hasRole("student")],
-      ["admissions", "طلبات الالتحاق", "مراجعة وقبول الطلبات", staff],
-      ["students", "الطالبات", "إدارة ملفات الطالبات", staff || this.hasRole("teacher")],
+      ["admissions", "طلبات الالتحاق", "مراجعة وقبول الطلبات وقائمة الانتظار", staff],
+      ["trial-sessions", "الحلقات التجريبية", "جدولة التجريبية ونتيجتها", staff || this.hasRole("teacher")],
+      ["students", "الطالبات", "ملفات الطالبات والمتابعة", staff || this.hasRole("teacher") || this.hasRole("student") || this.hasRole("guardian")],
+      ["guardians", "أولياء الأمور", "ملف ولي الأمر وربط الأبناء", staff || this.hasRole("guardian")],
       ["teachers", "المعلمات", "فريق الأكاديمية", staff],
       ["circles", "الحلقات", "الفردية والجماعية", staff || this.hasRole("teacher")],
       ["quran", "القرآن والورد", "الحفظ والمراجعة", true],
@@ -17263,6 +17978,19 @@ export class App {
             <label>كود الإحالة (اختياري)
               <input name="referral_code" placeholder="AWXXXXX" style="text-transform:uppercase;">
             </label>
+            <label>كيف عرفتِ عن الأكاديمية؟
+              <select name="referral_source" id="admission-source">
+                <option value="">اختاري المصدر</option>
+                <option value="website">الموقع الإلكتروني</option>
+                <option value="whatsapp">واتساب</option>
+                <option value="referral">إحالة من صديقة</option>
+                <option value="social">وسائل التواصل الاجتماعي</option>
+                <option value="other">مصدر آخر</option>
+              </select>
+            </label>
+            <label id="admission-source-other-wrap" hidden>اكتبي المصدر
+              <input name="referral_source_other" placeholder="مثال: مسجد الحي">
+            </label>
             <label>ملاحظات إضافية
               <textarea name="notes" rows="3"></textarea>
             </label>
@@ -17392,6 +18120,15 @@ export class App {
     });
 
     refreshPackages();
+
+    const sourceSelect = form.querySelector("#admission-source");
+    const sourceOtherWrap = form.querySelector("#admission-source-other-wrap");
+    const refreshSourceOther = () => {
+      if (!sourceOtherWrap) return;
+      sourceOtherWrap.hidden = sourceSelect?.value !== "other";
+    };
+    sourceSelect?.addEventListener("change", refreshSourceOther);
+    refreshSourceOther();
 
     let step = 1;
 
@@ -18112,7 +18849,11 @@ export class App {
             <span class="eyebrow">الالتحاق</span>
             <h3>الطلبات الواردة</h3>
           </div>
-          <button class="secondary-button" id="admissions-refresh" type="button">تحديث</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="secondary-button" id="admissions-notify-waitlist" type="button">إشعار قائمة الانتظار</button>
+            <button class="secondary-button" id="admissions-open-trials" type="button">الحلقات التجريبية</button>
+            <button class="secondary-button" id="admissions-refresh" type="button">تحديث</button>
+          </div>
         </div>
         <div id="admissions-message"></div>
         <div id="admissions-list"><div class="empty-state">جارٍ التحميل...</div></div>
@@ -18165,11 +18906,17 @@ export class App {
                   ${row.requested_fee !== null && row.requested_fee !== undefined ? `<span class="status-pill gold">الرسوم: ${this.escape(String(row.requested_fee))} ج.م</span>` : ""}
                 </div>
                 <small>ولي الأمر: ${this.escape(row.guardian_full_name || "—")} · ${this.escape(row.guardian_phone || "—")}</small>
+                <small>العمر: ${this.escape(String(row.age ?? "—"))} · المحفوظ: ${this.escape(String(row.memorized_juz ?? "—"))} جزء · ${this.escape(String(row.memorized_surahs_count ?? "—"))} سورة · المراجع: ${this.escape(String(row.reviewed_juz ?? "—"))} جزء</small>
+                <small>مستوى القرآن: ${this.escape(row.reading_level || "—")} · التجويد: ${this.escape(row.tajweed_level || "—")} · المصدر: ${this.escape(row.request_source || row.referral_source || "—")}</small>
                 <small>الجدول المطلوب: ${this.escape(row.requested_schedule || [row.preferred_days, row.preferred_times].filter(Boolean).join(" — ") || "—")}</small>
+                ${row.decision_status === "waitlisted" ? `<small style="color:#8a5a00;">قائمة الانتظار #${row.waitlist_position || "—"} · السبب: ${this.escape(row.waitlist_reason || "—")} · ${this.escape(row.seat_note || "")}</small>` : ""}
+                ${row.track_type === "individual" ? `<small>الحلقة التجريبية: ${this.escape(row.trial_scheduled_for || "لم تُحدد" )} · الحالة: ${this.escape(row.admission_test_status || "pending")}${row.trial_result ? ` · النتيجة: ${this.escape(row.trial_result)}` : ""}${row.trial_recommendation ? ` · التوصية: ${this.escape(row.trial_recommendation)}` : ""}</small>` : ""}
               </div>
               <div class="admission-row-actions">
                 ${row.status === "converted" ? '<span class="status-pill gold">تم التحويل</span>' : `
-                  <button class="secondary-button" type="button" data-accept="${row.id}">قبول وتحويل</button>
+                  <button class="secondary-button" type="button" data-accept="${row.id}">${row.decision_status === "waitlisted" ? "قبول بضغطة" : "قبول وتحويل"}</button>
+                  ${row.decision_status === "waitlisted" ? "" : `<button class="secondary-button" type="button" data-waitlist="${row.id}">قائمة الانتظار</button>`}
+                  ${row.track_type === "individual" ? `<button class="secondary-button" type="button" data-open-trials="1">التجريبية</button>` : ""}
                   <button class="secondary-button" type="button" data-review="${row.id}">قيد الدراسة</button>
                   <button class="secondary-button danger" type="button" data-reject="${row.id}">رفض</button>
                 `}
@@ -18199,6 +18946,27 @@ export class App {
               message.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر قبول الطلب.")}</div>`;
             }
           });
+        });
+
+        list.querySelectorAll("[data-waitlist]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            const reason = prompt("سبب وضع الطلب في قائمة الانتظار (مطلوب):");
+            if (!reason) return;
+            button.disabled = true;
+            try {
+              await this.apiPatch(`/api/admissions?id=${button.dataset.waitlist}`, {
+                decision_status: "waitlisted",
+                waitlist_reason: reason,
+              });
+              await load();
+            } catch (error) {
+              message.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر تحديث الطلب.")}</div>`;
+            }
+          });
+        });
+
+        list.querySelectorAll("[data-open-trials]").forEach((button) => {
+          button.addEventListener("click", () => this.renderModule("trial-sessions"));
         });
 
         list.querySelectorAll("[data-review]").forEach((button) => {
@@ -18252,6 +19020,16 @@ export class App {
     };
 
     content.querySelector("#admissions-refresh")?.addEventListener("click", load);
+    content.querySelector("#admissions-open-trials")?.addEventListener("click", () => this.renderModule("trial-sessions"));
+    content.querySelector("#admissions-notify-waitlist")?.addEventListener("click", async () => {
+      try {
+        const result = await this.apiPatch("/api/admissions?id=0", { action: "notify-waitlist" });
+        message.innerHTML = `<div class="quick-strip">${this.escape(result?.message || "تم إشعار قائمة الانتظار.")}</div>`;
+        await load();
+      } catch (error) {
+        message.innerHTML = `<div class="quick-strip">${this.escape(error?.message || "تعذر إشعار قائمة الانتظار.")}</div>`;
+      }
+    });
 
     await load();
   }

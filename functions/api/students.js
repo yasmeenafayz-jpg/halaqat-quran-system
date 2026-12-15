@@ -1,4 +1,5 @@
-import { requirePermission } from "./_auth.js";
+import { requirePermission, getCurrentUser } from "./_auth.js";
+import { hasGlobalScope, resolveUserScope } from "./_scope.js";
 
 /**
  * الأوَّابين — Students API
@@ -96,6 +97,12 @@ function validId(value) {
   );
 }
 
+function numberOrNull(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
 function generateStudentCode() {
   const timestamp =
     Date.now()
@@ -137,6 +144,12 @@ async function getStudentById(
         country,
         educational_level,
         notes,
+        guardian_relationship,
+        memorized_juz,
+        memorized_surahs_count,
+        reviewed_juz,
+        quran_level,
+        tajweed_level,
         status,
         created_at,
         updated_at
@@ -146,6 +159,152 @@ async function getStudentById(
     `)
     .bind(studentId)
     .first();
+}
+
+function parseWeekdayList(series) {
+  let days = null;
+  if (series.weekdays_json) {
+    try {
+      const parsed = JSON.parse(series.weekdays_json);
+      if (Array.isArray(parsed)) days = parsed.map(Number).filter((d) => d >= 0 && d <= 6);
+    } catch {
+      days = null;
+    }
+  }
+  if (!days || !days.length) {
+    if (series.recurrence_type === "daily") days = [0, 1, 2, 3, 4, 5, 6];
+    else if (series.start_date) days = [new Date(`${series.start_date}T00:00:00Z`).getUTCDay()];
+    else days = [];
+  }
+  return [...new Set(days)];
+}
+
+async function getStudentProfile(db, studentId) {
+  const student = await getStudentById(db, studentId);
+  if (!student) return null;
+
+  const guardiansRows = await db
+    .prepare(`
+      SELECT g.id, g.user_id, g.full_name, g.phone, g.email, g.relationship, g.status, sg.is_primary
+      FROM student_guardians sg
+      INNER JOIN guardians g ON g.id = sg.guardian_id
+      WHERE sg.student_id = ?1
+      ORDER BY sg.is_primary DESC, g.id
+    `)
+    .bind(studentId)
+    .all();
+
+  const enrollRows = await db
+    .prepare(`
+      SELECT ce.id AS enrollment_id, ce.circle_id, ce.status AS enrollment_status,
+             ce.start_date, ce.end_date, ce.joined_via, ce.notes,
+             c.name AS circle_name, c.circle_type, c.status AS circle_status,
+             c.level_name, c.path_name, c.capacity,
+             t.full_name AS teacher_name, p.name AS package_name
+      FROM circle_enrollments ce
+      INNER JOIN circles c ON c.id = ce.circle_id
+      LEFT JOIN teachers t ON t.id = c.teacher_id
+      LEFT JOIN packages p ON p.id = c.package_id
+      WHERE ce.student_id = ?1
+      ORDER BY CASE ce.status WHEN 'active' THEN 1 WHEN 'paused' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END, ce.id DESC
+    `)
+    .bind(studentId)
+    .all();
+
+  const circles = [];
+  for (const enrollment of enrollRows.results || []) {
+    const slots = [];
+    const seriesRows = await db
+      .prepare(`
+        SELECT id, title, weekdays_json, recurrence_type, start_date, start_time, end_time
+        FROM schedule_series
+        WHERE circle_id = ?1 AND status IN ('active', 'paused')
+      `)
+      .bind(enrollment.circle_id)
+      .all();
+    for (const row of seriesRows.results || []) {
+      for (const weekday of parseWeekdayList(row)) {
+        slots.push({ weekday, start_time: row.start_time, end_time: row.end_time, title: row.title, source: "schedule_series" });
+      }
+    }
+    const recurringRows = await db
+      .prepare(`SELECT weekday, start_time, end_time, notes FROM recurring_schedules WHERE circle_id = ?1 AND active = 1`)
+      .bind(enrollment.circle_id)
+      .all()
+      .catch(() => ({ results: [] }));
+    for (const row of recurringRows.results || []) {
+      const duplicate = slots.some((s) => Number(s.weekday) === Number(row.weekday) && s.start_time === row.start_time && s.end_time === row.end_time);
+      if (!duplicate) slots.push({ weekday: Number(row.weekday), start_time: row.start_time, end_time: row.end_time, title: row.notes, source: "recurring_schedules" });
+    }
+    circles.push({
+      ...enrollment,
+      id: enrollment.circle_id,
+      name: enrollment.circle_name,
+      status: enrollment.circle_status,
+      schedule: slots,
+      slots,
+    });
+  }
+
+  const sponsorshipRows = await db
+    .prepare(`
+      SELECT sp.id, sp.title, sp.sponsor_name, sp.total_amount, sp.remaining_amount, sp.currency,
+             sp.start_date, sp.end_date, sp.status, sb.status AS beneficiary_status, sb.allocated_amount
+      FROM sponsorship_beneficiaries sb
+      INNER JOIN sponsorships sp ON sp.id = sb.sponsorship_id
+      WHERE sb.student_id = ?1 AND sb.status != 'cancelled'
+      ORDER BY sp.id DESC
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  let subscription = null;
+  try {
+    subscription = await db
+      .prepare(`SELECT * FROM subscriptions WHERE student_id = ?1 ORDER BY id DESC LIMIT 1`)
+      .bind(studentId)
+      .first();
+  } catch {
+    subscription = null;
+  }
+
+  const transfersRows = await db
+    .prepare(`
+      SELECT t.*, cf.name AS from_circle_name, ct.name AS to_circle_name
+      FROM student_circle_transfers t
+      LEFT JOIN circles cf ON cf.id = t.from_circle_id
+      LEFT JOIN circles ct ON ct.id = t.to_circle_id
+      WHERE t.student_id = ?1
+      ORDER BY t.created_at DESC, t.id DESC
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const documentsRows = await db
+    .prepare(`
+      SELECT id, document_type, file_name, mime_type, file_size, storage_type, status, created_at
+      FROM documents
+      WHERE student_id = ?1
+      ORDER BY id DESC
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  return {
+    ...student,
+    guardians: guardiansRows.results || [],
+    circles,
+    sponsorship: sponsorshipRows.results || [],
+    subscription,
+    transfers: transfersRows.results || [],
+    documents: (documentsRows.results || []).map((doc) => ({
+      ...doc,
+      url: `/api/uploads?action=file&id=${doc.id}`,
+    })),
+  };
 }
 
 /* =========================================================
@@ -204,16 +363,6 @@ async function writeAudit(
 export async function onRequestGet(
   context
 ) {
-  const permission = await requirePermission(
-    context.request,
-    context.env,
-    "students.read"
-  );
-
-  if (!permission.ok) {
-    return permission.response;
-  }
-
   const db =
     context.env?.DB;
 
@@ -224,9 +373,25 @@ export async function onRequestGet(
     );
   }
 
-  const authUser =
-    permission.user ||
-    null;
+  const authUser = await getCurrentUser(context.request, context.env);
+
+  if (!authUser) {
+    return error("UNAUTHORIZED", 401);
+  }
+
+  const activeRole = authUser.active_role || authUser.role;
+
+  if (activeRole === "sponsor") {
+    return error("FORBIDDEN", 403);
+  }
+
+  const globalScope = hasGlobalScope(authUser);
+
+  if (!globalScope && !["teacher", "student", "guardian"].includes(activeRole)) {
+    return error("FORBIDDEN", 403);
+  }
+
+  const requestScope = await resolveUserScope(db, authUser);
 
   const url =
     new URL(
@@ -252,8 +417,9 @@ export async function onRequestGet(
       )
     );
 
-  const isTeacher =
-    authUser?.role === "teacher";
+  const isTeacher = activeRole === "teacher";
+  const isStudent = activeRole === "student";
+  const isGuardian = activeRole === "guardian";
 
   try {
     /* =====================================================
@@ -324,8 +490,15 @@ export async function onRequestGet(
         });
       }
 
+      if (
+        (isStudent || isGuardian) &&
+        !requestScope.studentIds.includes(Number(studentId))
+      ) {
+        return error("STUDENT_NOT_FOUND", 404);
+      }
+
       const student =
-        await getStudentById(
+        await getStudentProfile(
           db,
           Number(studentId)
         );
@@ -383,6 +556,12 @@ export async function onRequestGet(
           country,
           educational_level,
           notes,
+          guardian_relationship,
+          memorized_juz,
+          memorized_surahs_count,
+          reviewed_juz,
+          quran_level,
+          tajweed_level,
           status,
           created_at,
           updated_at
@@ -401,6 +580,23 @@ export async function onRequestGet(
       params.push(
         authUser.teacher_id
       );
+    }
+
+    /* -----------------------------------------------------
+       نطاق الطالبة / ولي الأمر: السجل الخاص فقط
+    ----------------------------------------------------- */
+
+    if (isStudent || isGuardian) {
+      if (!requestScope.studentIds.length) {
+        return json({ ok: true, data: [], count: 0 });
+      }
+
+      const marks = requestScope.studentIds.map((id) => {
+        params.push(id);
+        return `?${params.length}`;
+      });
+
+      sql += ` AND students.id IN (${marks.join(", ")})`;
     }
 
     /* -----------------------------------------------------
@@ -673,6 +869,13 @@ export async function onRequestPost(
       body.notes
     );
 
+  const guardianRelationship = nullable(body.guardian_relationship);
+  const memorizedJuz = numberOrNull(body.memorized_juz);
+  const memorizedSurahsCount = numberOrNull(body.memorized_surahs_count);
+  const reviewedJuz = numberOrNull(body.reviewed_juz);
+  const quranLevel = nullable(body.quran_level);
+  const tajweedLevel = nullable(body.tajweed_level);
+
   try {
     /* -----------------------------------------------------
        منع تكرار كود الطالب
@@ -717,6 +920,12 @@ export async function onRequestPost(
             country,
             educational_level,
             notes,
+            guardian_relationship,
+            memorized_juz,
+            memorized_surahs_count,
+            reviewed_juz,
+            quran_level,
+            tajweed_level,
             status,
             created_at,
             updated_at
@@ -738,7 +947,13 @@ export async function onRequestPost(
             ?14,
             ?15,
             ?16,
-            ?16
+            ?17,
+            ?18,
+            ?19,
+            ?20,
+            ?21,
+            ?22,
+            ?22
           )
         `)
         .bind(
@@ -756,6 +971,12 @@ export async function onRequestPost(
           country,
           educationalLevel,
           notes,
+          guardianRelationship,
+          memorizedJuz,
+          memorizedSurahsCount,
+          reviewedJuz,
+          quranLevel,
+          tajweedLevel,
           status,
           createdAt
         )
@@ -1109,6 +1330,15 @@ export async function onRequestPatch(
           )
         : current.notes;
 
+    const guardianRelationship = body.guardian_relationship !== undefined
+      ? nullable(body.guardian_relationship)
+      : current.guardian_relationship;
+    const memorizedJuz = body.memorized_juz !== undefined ? numberOrNull(body.memorized_juz) : current.memorized_juz;
+    const memorizedSurahsCount = body.memorized_surahs_count !== undefined ? numberOrNull(body.memorized_surahs_count) : current.memorized_surahs_count;
+    const reviewedJuz = body.reviewed_juz !== undefined ? numberOrNull(body.reviewed_juz) : current.reviewed_juz;
+    const quranLevel = body.quran_level !== undefined ? nullable(body.quran_level) : current.quran_level;
+    const tajweedLevel = body.tajweed_level !== undefined ? nullable(body.tajweed_level) : current.tajweed_level;
+
     const updatedAt =
       new Date().toISOString();
 
@@ -1131,8 +1361,14 @@ export async function onRequestPatch(
             country = ?13,
             educational_level = ?14,
             notes = ?15,
-            status = ?16,
-            updated_at = ?17
+            guardian_relationship = ?16,
+            memorized_juz = ?17,
+            memorized_surahs_count = ?18,
+            reviewed_juz = ?19,
+            quran_level = ?20,
+            tajweed_level = ?21,
+            status = ?22,
+            updated_at = ?23
           WHERE id = ?1
           RETURNING
             id,
@@ -1150,6 +1386,12 @@ export async function onRequestPatch(
             country,
             educational_level,
             notes,
+            guardian_relationship,
+            memorized_juz,
+            memorized_surahs_count,
+            reviewed_juz,
+            quran_level,
+            tajweed_level,
             status,
             created_at,
             updated_at
@@ -1170,6 +1412,12 @@ export async function onRequestPatch(
           country,
           educationalLevel,
           notes,
+          guardianRelationship,
+          memorizedJuz,
+          memorizedSurahsCount,
+          reviewedJuz,
+          quranLevel,
+          tajweedLevel,
           status,
           updatedAt
         )
