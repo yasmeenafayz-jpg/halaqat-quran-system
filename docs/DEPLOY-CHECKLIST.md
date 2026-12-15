@@ -12,7 +12,7 @@ npx wrangler d1 migrations list alawabin-db --remote
 ```
 
 المتوقع: شجرة نظيفة، وآخر التزام هو التزام هذه الجولة، وقائمة
-Migrations تُظهر 054–061 بصفتها غير مطبقة.
+Migrations تُظهر 054–062 بصفتها غير مطبقة.
 
 ## 1) نسخة احتياطية (قراءة فقط)
 
@@ -23,7 +23,7 @@ ls -lh backups/
 
 احفظي الملف خارج الخادم. لا تُكملي إن كان الملف فارغًا.
 
-## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060 ثم 061
+## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060 ثم 061 ثم 062
 
 ```bash
 npx wrangler d1 migrations apply alawabin-db --remote
@@ -49,6 +49,14 @@ npx wrangler d1 migrations apply alawabin-db --remote
   وجداول `student_circle_transfers` و`upload_files` وفهارس. الرفع محلي افتراضيًا؛
   للتحويل إلى R2 أنشئي Bucket واربطي `UPLOADS` ثم اجعلي إعداد
   `storage.provider = r2`.
+- **062**: جداول وأعمدة إضافية فقط لمرحلة التسميع والحضور والاختبارات والمناهج:
+  `recitation_records`، وأعمدة `guardian_notified_at` و`action_taken` و`action_by`
+  و`action_at` في `attendance_warnings`، وأعمدة الاختبارات في `tests`
+  (`circle_id`، `curriculum_id`، `part_label`، `duration_minutes`،
+  `passing_percentage`، `status`، `graded_by`، `graded_at`، `updated_at`)
+  وجدول `test_questions`، وجداول `curricula` و`curriculum_items`
+  و`curriculum_progress` و`curriculum_certificates` و`library_materials`.
+  لا حذف ولا تعديل لبيانات قائمة.
 
 إن ظهر خطأ: توقّفي، لا تعيدي المحاولة، وأرسلي نص الخطأ.
 
@@ -66,6 +74,12 @@ npx wrangler d1 execute alawabin-db --remote \
 
 npx wrangler d1 execute alawabin-db --remote \
   --command "SELECT name FROM pragma_table_info('circles') WHERE name IN ('extended_type','lifecycle_status')"
+
+npx wrangler d1 execute alawabin-db --remote \
+  --command "SELECT name FROM sqlite_master WHERE name IN ('recitation_records','test_questions','curricula','curriculum_items','curriculum_progress','curriculum_certificates','library_materials')"
+
+npx wrangler d1 execute alawabin-db --remote \
+  --command "SELECT name FROM pragma_table_info('attendance_warnings') WHERE name IN ('guardian_notified_at','action_taken','action_by','action_at')"
 ```
 
 ## 4) بناء الواجهة ثم النشر

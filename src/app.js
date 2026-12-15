@@ -1795,6 +1795,26 @@ export class App {
         return;
       }
 
+      if (page === "recitations") {
+        await this.renderRecitationsModule(info[0]);
+        return;
+      }
+
+      if (page === "exams") {
+        await this.renderExamsModule(info[0]);
+        return;
+      }
+
+      if (page === "curriculum") {
+        await this.renderCurriculumModule(info[0]);
+        return;
+      }
+
+      if (page === "attendance-warnings") {
+        await this.renderAttendanceWarningsModule(info[0]);
+        return;
+      }
+
       if (page === "quran") {
         await this.renderQuranModule(info[0]);
         return;
@@ -3940,10 +3960,15 @@ export class App {
       return;
     }
 
-    if (!data?.student_id && Array.isArray(data?.students) && data.students.length) {
+    if (!data?.student_id && (Array.isArray(data?.students) || Array.isArray(data?.alerts))) {
+      const students = Array.isArray(data?.students) ? data.students : [];
+      const alerts = Array.isArray(data?.alerts) ? data.alerts : [];
+      const requests = Array.isArray(data?.substitute_requests) ? data.substitute_requests : [];
       content.innerHTML = `
-        <div class="section-heading"><div><span class="eyebrow">الرفيقة</span><h3>${this.escape(title)}</h3><p>اختاري الطالبة لعرض تسميع اليوم.</p></div></div>
-        <section class="content-card"><div class="dash-list">${data.students.map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name || row)}</strong><button class="secondary-button" type="button" data-buddy-open="${row.id || row}">عرض</button></div>`).join("")}</div></section>`;
+        <div class="section-heading"><div><span class="eyebrow">الرفيقة · ${this.escape(data?.today || "")}</span><h3>${this.escape(title)}</h3><p>تسجيل تم / لم يتم، مراجعة المعلمة واعتمادها، وتنبيهات غياب الرفيقة مع بديلة لليوم.</p></div></div>
+        ${alerts.length ? `<section class="content-card" style="border:2px solid #b45309;background:#fffbeb;"><div class="section-heading"><div><h3>تنبيه: رفيقة غائبة اليوم</h3><p>${alerts.map((a) => `<div>${this.escape(a.message || `${a.absent_student_name} غائبة اليوم`)} — الطالبة: ${this.escape(String(a.student_id))} · الحلقة: ${this.escape(a.circle_name || "")}</div>`).join("")}</p></div></div></section>` : ""}
+        ${requests.length ? `<section class="content-card" style="margin-top:12px;"><div class="section-heading"><div><h3>طلبات رفيقة بديلة اليوم</h3></div></div><div class="dash-list">${requests.map((r) => `<div class="dash-row"><div><strong>${this.escape(r.requester_name || `طالبة #${r.student_id}`)}</strong><small>${r.status === "matched" ? `البديلة: ${this.escape(r.substitute_name || "—")}` : "بانتظار تعيين بديلة"} · ${this.escape(r.circle_name || "")}</small></div><button class="secondary-button" type="button" data-buddy-open="${r.student_id}">فتح</button></div>`).join("")}</div></section>` : ""}
+        <section class="content-card" style="margin-top:12px;"><div class="dash-list">${students.map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name || row)}</strong><button class="secondary-button" type="button" data-buddy-open="${row.id || row}">عرض</button></div>`).join("") || `<p class="muted">لا توجد طالبات.</p>`}</div></section>`;
       content.querySelectorAll("[data-buddy-open]").forEach((button) => {
         button.addEventListener("click", () => this.renderBuddyRecitationDetail(title, button.dataset.buddyOpen));
       });
@@ -3971,9 +3996,11 @@ export class App {
     const pair = data?.pair;
     const followup = data?.followup;
     const substitute = data?.substitute;
+    const alerts = Array.isArray(data?.alerts) ? data.alerts : [];
 
     content.innerHTML = `
       <div class="section-heading"><div><span class="eyebrow">${this.escape(data?.today || "")}</span><h3>${this.escape(title)}</h3><p>الصفحه الورد لرفيقتها، والرفيقة تسجّل تم أو لم يتم، والمعلمة تعتمد.</p></div></div>
+      ${alerts.length ? `<section class="content-card" style="border:2px solid #b45309;background:#fffbeb;"><div class="section-heading"><div><h3>تنبيه: الرفيقة غائبة اليوم</h3><p>${alerts.map((a) => this.escape(a.message || `${a.absent_student_name} غائبة اليوم`)).join("<br>")}</p><p>اضغطي «أطلب رفيقة» لطلب بديلة لهذا اليوم فقط؛ تعود الرفيقة الأصلية تلقائيًا غدًا.</p></div></div></section>` : ""}
       ${pair ? `
       <section class="content-card">
         <div class="dash-list">
@@ -4110,6 +4137,436 @@ export class App {
         } catch (error) { window.alert(error?.message || "تعذر التسجيل."); }
       });
     });
+  }
+
+  async p3Students() {
+    try {
+      const result = await this.apiGet("/api/students?limit=300");
+      const rows = Array.isArray(result?.data) ? result.data : Array.isArray(result?.students) ? result.students : [];
+      return rows.filter((row) => Number(row.id) > 0);
+    } catch { return []; }
+  }
+
+  async p3Circles() {
+    try {
+      const result = await this.apiGet("/api/circles");
+      return Array.isArray(result?.data) ? result.data : Array.isArray(result?.circles) ? result.circles : [];
+    } catch { return []; }
+  }
+
+  async renderRecitationsModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    const canManage = this.isStaff() || this.hasRole("teacher");
+    const students = await this.p3Students();
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+    let selectedStudent = students.length === 1 ? String(students[0].id) : "";
+    let filterType = "";
+    let fromDate = "";
+    let toDate = "";
+
+    const typeLabels = { daily_wird: "ورد يومي", weekly_sanad: "سرد أسبوعي", completed_surah: "سورة مكتملة", review: "مراجعة" };
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">التسميع</span><h3>${this.escape(title)}</h3><p>المعلمة هي التي تسجل التسميع وتقييمه. لكل تسميع نوع ومقدار وصفحات مصحف المدينة والحفظ والمراجعة والتمكين والأخطاء والدرجة والملاحظة والتاريخ.</p></div></div>
+      ${canManage ? `
+      <section class="content-card">
+        <div class="section-heading"><div><h3>تسجيل تسميع جديد</h3></div></div>
+        <form id="rec-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+          <label>الطالبة<select name="student_id" required>${students.map((s) => `<option value="${s.id}">${this.escape(s.full_name)}</option>`).join("")}</select></label>
+          <label>النوع<select name="recitation_type" required><option value="daily_wird">ورد يومي</option><option value="weekly_sanad">سرد أسبوعي</option><option value="completed_surah">سورة مكتملة</option><option value="review">مراجعة</option></select></label>
+          <label>التاريخ<input name="recitation_date" type="date" value="${today}" required></label>
+          <label>رقم السورة<input name="surah_number" type="number" min="1" max="114"></label>
+          <label>اسم السورة<input name="surah_name"></label>
+          <label>المقدار من<input name="amount_from" type="number" min="1"></label>
+          <label>المقدار إلى<input name="amount_to" type="number" min="1"></label>
+          <label>صفحة من<input name="from_page" type="number" min="1" max="604"></label>
+          <label>صفحة إلى<input name="to_page" type="number" min="1" max="604"></label>
+          <label>درجة الحفظ<input name="memorization_score" type="number" min="0" max="100"></label>
+          <label>درجة المراجعة<input name="review_score" type="number" min="0" max="100"></label>
+          <label>درجة التمكين<input name="tamkeen_score" type="number" min="0" max="100"></label>
+          <label>نوع الخطأ<select name="error_type"><option value="">لا يوجد</option><option value="حفظ">حفظ</option><option value="تجويد">تجويد</option><option value="وقف">وقف</option><option value="تشكيل">تشكيل</option><option value="أخرى">أخرى</option></select></label>
+          <label>عدد الأخطاء<input name="error_count" type="number" min="0" value="0"></label>
+          <label>موضع الخطأ<input name="error_position" placeholder="مثال: البقرة 25"></label>
+          <label>الدرجة النهائية<input name="grade" type="number" min="0" max="100" step="0.01"></label>
+          <label style="grid-column:1/-1;">ملاحظة المعلمة<input name="teacher_note"></label>
+          <button class="primary-button" type="submit">حفظ التسميع</button>
+        </form>
+      </section>` : ""}
+      <section class="content-card" style="margin-top:16px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;">
+          <label>الطالبة<select id="rec-filter-student"><option value="">${canManage || students.length > 1 ? "كل الطالبات" : ""}</option>${students.map((s) => `<option value="${s.id}"${selectedStudent === String(s.id) ? " selected" : ""}>${this.escape(s.full_name)}</option>`).join("")}</select></label>
+          <label>النوع<select id="rec-filter-type"><option value="">الكل</option>${Object.entries(typeLabels).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+          <label>من تاريخ<input id="rec-filter-from" type="date"></label>
+          <label>إلى تاريخ<input id="rec-filter-to" type="date"></label>
+          <button class="secondary-button" id="rec-filter-btn" type="button">عرض السجل</button>
+        </div>
+      </section>
+      <div id="rec-report" style="margin-top:16px;"></div>
+      <div id="rec-list" style="margin-top:16px;"><div class="loading-state">جاري تحميل سجل التسميع...</div></div>`;
+
+    const loadList = async () => {
+      const box = content.querySelector("#rec-list");
+      if (!box) return;
+      const q = new URLSearchParams();
+      if (selectedStudent) q.set("student_id", selectedStudent);
+      if (filterType) q.set("type", filterType);
+      if (fromDate) q.set("from", fromDate);
+      if (toDate) q.set("to", toDate);
+      try {
+        const result = await this.apiGet(`/api/recitations?${q.toString()}`);
+        const rows = result?.data || [];
+        box.innerHTML = `<section class="content-card"><div class="section-heading"><div><h3>سجل التسميع</h3><p>عدد السجلات: ${rows.length}</p></div></div>
+          ${rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>التاريخ</th><th>الطالبة</th><th>النوع</th><th>المقدار/الصفحات</th><th>الحفظ/المراجعة/التمكين</th><th>الأخطاء</th><th>الدرجة</th><th>ملاحظة المعلمة</th><th>المعلمة</th></tr></thead><tbody>
+            ${rows.map((r) => `<tr><td>${this.escape(r.recitation_date)}</td><td>${this.escape(r.student_name || "—")}</td><td>${this.escape(typeLabels[r.recitation_type] || r.recitation_type)}</td><td>${r.amount_from || r.amount_to ? `${this.escape(String(r.amount_from ?? ""))}–${this.escape(String(r.amount_to ?? ""))}` : "—"}${r.from_page ? `<br><small>ص ${this.escape(String(r.from_page))}–${this.escape(String(r.to_page ?? ""))}</small>` : ""}</td><td>${this.escape([r.memorization_score, r.review_score, r.tamkeen_score].map((v) => v ?? "—").join(" / "))}</td><td>${r.error_count ? `${this.escape(r.error_type || "")} (${this.escape(String(r.error_count))}) ${this.escape(r.error_position || "")}` : "لا يوجد"}</td><td><strong>${this.escape(String(r.grade ?? "—"))}</strong></td><td>${this.escape(r.teacher_note || "—")}</td><td>${this.escape(r.teacher_name || r.created_by_name || "—")}</td></tr>`).join("")}
+          </tbody></table></div>` : `<div class="empty-state"><h3>لا يوجد تسميع مسجل بعد</h3></div>`}</section>`;
+      } catch (error) {
+        box.innerHTML = `<div class="empty-state"><h3>تعذر تحميل سجل التسميع</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    const loadReport = async () => {
+      const box = content.querySelector("#rec-report");
+      if (!box) return;
+      if (!selectedStudent) {
+        box.innerHTML = `<section class="content-card"><p class="muted">اختاري طالبة لعرض تقرير الفترات الست (يومي/أسبوعي/شهري/ربع/نصف/سنوي).</p></section>`;
+        return;
+      }
+      try {
+        const result = await this.apiGet(`/api/recitations?action=report&period=all&student_id=${encodeURIComponent(selectedStudent)}`);
+        const periods = result?.periods || [];
+        box.innerHTML = `<section class="content-card"><div class="section-heading"><div><h3>تقرير الفترات الست</h3><p>بتوقيت Africa/Cairo — ${this.escape(result?.today || "")}</p></div></div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">${periods.map((p) => `<div class="dash-row"><div><strong>${this.escape(p.label)}</strong><small>${this.escape(p.start_date)} → ${this.escape(p.end_date)}</small><small>تسميع: ${p.count} · صفحات: ${p.pages_total} · أخطاء: ${p.errors_total} · متوسط الدرجة: ${this.escape(String(p.avg_grade ?? "—"))}</small></div></div>`).join("")}</div></section>`;
+      } catch (error) {
+        box.innerHTML = `<div class="empty-state"><h3>تعذر تحميل التقرير</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    content.querySelector("#rec-filter-btn")?.addEventListener("click", async () => {
+      selectedStudent = content.querySelector("#rec-filter-student")?.value || "";
+      filterType = content.querySelector("#rec-filter-type")?.value || "";
+      fromDate = content.querySelector("#rec-filter-from")?.value || "";
+      toDate = content.querySelector("#rec-filter-to")?.value || "";
+      await Promise.all([loadList(), loadReport()]);
+    });
+
+    content.querySelector("#rec-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      const payload = {};
+      for (const [key, value] of form.entries()) payload[key] = value === "" ? null : value;
+      if (payload.student_id) payload.student_id = Number(payload.student_id);
+      for (const key of ["surah_number", "amount_from", "amount_to", "from_page", "to_page", "memorization_score", "review_score", "tamkeen_score", "error_count", "grade"]) {
+        if (payload[key] !== null && payload[key] !== undefined) payload[key] = Number(payload[key]);
+      }
+      if (payload.grade === null) delete payload.grade;
+      if (!payload.error_count) payload.error_count = 0;
+      try {
+        await this.apiPost("/api/recitations", payload);
+        event.target.reset();
+        selectedStudent = String(payload.student_id);
+        const sel = content.querySelector("#rec-filter-student");
+        if (sel) sel.value = selectedStudent;
+        await Promise.all([loadList(), loadReport()]);
+      } catch (error) { window.alert(error?.message || "تعذر حفظ التسميع."); }
+    });
+
+    await Promise.all([loadList(), loadReport()]);
+  }
+
+  async renderExamsModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    const canManage = this.isStaff() || this.hasRole("teacher");
+    const students = await this.p3Students();
+    const circles = canManage ? await this.p3Circles() : [];
+    let curricula = [];
+    if (canManage) { try { const c = await this.apiGet("/api/curriculum"); curricula = c?.data || []; } catch { curricula = []; } }
+
+    const loadExams = async () => {
+      const box = content.querySelector("#exams-list");
+      if (!box) return;
+      try {
+        const result = await this.apiGet("/api/exams");
+        const rows = result?.data || [];
+        box.innerHTML = `<section class="content-card"><div class="section-heading"><div><h3>سجل الاختبارات والدرجات</h3><p>عدد الاختبارات: ${rows.length}</p></div></div>
+          ${rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>#</th><th>الطالبة</th><th>الحلقة</th><th>الاختبار</th><th>النوع</th><th>المنهج/الجزء</th><th>الدرجة / العظمى</th><th>النسبة</th><th>النتيجة</th><th>الأسئلة</th><th>التاريخ</th>${canManage ? `<th>رصد الدرجة</th>` : ""}</tr></thead><tbody>
+            ${rows.map((r) => `<tr><td>${this.escape(String(r.id))}</td><td>${this.escape(r.student_name || "—")}</td><td>${this.escape(r.circle_name || r.circle_id || "—")}</td><td>${this.escape(r.title)}</td><td>${this.escape(r.test_type || "—")}</td><td>${this.escape([r.curriculum_title, r.part_label].filter(Boolean).join(" · ") || "—")}</td><td>${this.escape(String(r.score ?? 0))} / ${this.escape(String(r.max_score ?? 100))}</td><td>${this.escape(String(r.percentage ?? 0))}%</td><td>${r.result === "pass" ? "<span class=\"status-pill gold\">ناجحة</span>" : r.result === "fail" ? "<span class=\"status-pill\">راسبة</span>" : "<span class=\"status-pill\">بالانتظار</span>"}</td><td>${this.escape(String(r.questions_count ?? 0))}</td><td>${this.escape(r.tested_at || r.created_at || "")}</td>${canManage ? `<td><button class="secondary-button" type="button" data-exam-grade="${r.id}" data-exam-max="${this.escape(String(r.max_score ?? 100))}">رصد الدرجة</button></td>` : ""}</tr>`).join("")}
+          </tbody></table></div>` : `<div class="empty-state"><h3>لا توجد اختبارات بعد</h3></div>`}</section>`;
+        box.querySelectorAll("[data-exam-grade]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            const score = window.prompt(`الدرجة من ${button.dataset.examMax}`, "0");
+            if (score === null) return;
+            try {
+              await this.apiPatch("/api/exams", { id: Number(button.dataset.examGrade), score: Number(score) });
+              await loadExams();
+            } catch (error) { window.alert(error?.message || "تعذر رصد الدرجة."); }
+          });
+        });
+      } catch (error) {
+        box.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الاختبارات</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">الاختبارات</span><h3>${this.escape(title)}</h3><p>إنشاء اختبار لحلقة أو طالبة، بأسئلة من بنك الأسئلة أو أسئلة حرة، ثم رصد الدرجة وحساب النتيجة والنجاح/الرسوب.</p></div></div>
+      ${canManage ? `
+      <section class="content-card">
+        <div class="section-heading"><div><h3>إنشاء اختبار</h3></div></div>
+        <form id="exam-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
+          <label>نوع الهدف<select id="exam-target-kind"><option value="student">طالبة واحدة</option><option value="circle">حلقة كاملة</option></select></label>
+          <label id="exam-student-wrap">الطالبة<select id="exam-student">${students.map((s) => `<option value="${s.id}">${this.escape(s.full_name)}</option>`).join("")}</select></label>
+          <label id="exam-circle-wrap" style="display:none;">الحلقة<select id="exam-circle">${circles.map((c) => `<option value="${c.id}">${this.escape(c.name)}</option>`).join("")}</select></label>
+          <label>العنوان<input name="title" required placeholder="مثال: اختبار جزء عم"></label>
+          <label>النوع<select name="test_type"><option value="quran">قرآن</option><option value="memorization">حفظ</option><option value="review">مراجعة</option><option value="tajweed">تجويد</option><option value="fiqh">فقه</option><option value="tafsir">تفسير</option><option value="curriculum">منهج</option><option value="other">أخرى</option></select></label>
+          <label>المنهج<select name="curriculum_id"><option value="">بدون</option>${curricula.map((c) => `<option value="${c.id}">${this.escape(c.title)}</option>`).join("")}</select></label>
+          <label>المنهج/الجزء<input name="part_label" placeholder="مثال: سورة البقرة 1-20"></label>
+          <label>الدرجة العظمى<input name="max_score" type="number" min="1" value="100"></label>
+          <label>نسبة النجاح %<input name="passing_percentage" type="number" min="0" max="100" value="60"></label>
+          <label>المدة بالدقائق<input name="duration_minutes" type="number" min="1"></label>
+          <label>أرقام أسئلة من البنك (فاصلة)<input name="question_ids" placeholder="1,2"></label>
+          <label style="grid-column:1/-1;">أسئلة حرة (سطر لكل سؤال: النص | النوع | الدرجة)
+            <textarea name="free_questions" rows="3" placeholder="اذكري آية كريمة | short_answer | 2"></textarea>
+          </label>
+          <button class="primary-button" type="submit">حفظ الاختبار وتوزيعه</button>
+        </form>
+      </section>` : ""}
+      <div id="exams-list" style="margin-top:16px;"><div class="loading-state">جاري تحميل الاختبارات...</div></div>`;
+
+    content.querySelector("#exam-target-kind")?.addEventListener("change", (event) => {
+      const isCircle = event.target.value === "circle";
+      content.querySelector("#exam-student-wrap").style.display = isCircle ? "none" : "";
+      content.querySelector("#exam-circle-wrap").style.display = isCircle ? "" : "none";
+    });
+
+    content.querySelector("#exam-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      const kind = content.querySelector("#exam-target-kind")?.value || "student";
+      const payload = {
+        title: form.get("title"),
+        test_type: form.get("test_type"),
+        part_label: form.get("part_label") || null,
+        max_score: Number(form.get("max_score") || 100),
+        passing_percentage: Number(form.get("passing_percentage") || 60),
+        duration_minutes: form.get("duration_minutes") ? Number(form.get("duration_minutes")) : null,
+        curriculum_id: form.get("curriculum_id") ? Number(form.get("curriculum_id")) : null,
+      };
+      if (kind === "circle") payload.circle_id = Number(content.querySelector("#exam-circle")?.value);
+      else payload.student_id = Number(content.querySelector("#exam-student")?.value);
+      const ids = String(form.get("question_ids") || "").split(/[,\s]+/).map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0);
+      if (ids.length) payload.question_ids = ids;
+      const freeLines = String(form.get("free_questions") || "").split(/\n+/).map((line) => line.trim()).filter(Boolean);
+      if (freeLines.length) {
+        payload.questions = freeLines.map((line) => {
+          const parts = line.split("|").map((x) => x.trim());
+          return { question_text: parts[0], question_type: parts[1] || "short_answer", points: parts[2] ? Number(parts[2]) : 1 };
+        });
+      }
+      try {
+        await this.apiPost("/api/exams", payload);
+        event.target.reset();
+        await loadExams();
+      } catch (error) { window.alert(error?.message || "تعذر إنشاء الاختبار."); }
+    });
+
+    await loadExams();
+  }
+
+  async renderCurriculumModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    const canManage = this.isStaff() || this.hasRole("teacher");
+    const students = await this.p3Students();
+    const circles = canManage ? await this.p3Circles() : [];
+    let itemsDraft = [];
+    let selectedStudent = students[0] ? String(students[0].id) : "";
+
+    const loadAll = async () => {
+      const curriculaBox = content.querySelector("#curricula-list");
+      const libraryBox = content.querySelector("#library-list");
+      try {
+        if (curriculaBox) {
+          const list = await this.apiGet("/api/curriculum");
+          const rows = list?.data || [];
+          let html = "";
+          for (const cur of rows) {
+            let detail = null;
+            if (selectedStudent) {
+              try {
+                const p = await this.apiGet(`/api/curriculum?action=progress&curriculum_id=${cur.id}&student_id=${encodeURIComponent(selectedStudent)}`);
+                detail = p?.progress || p?.data || null;
+              } catch { detail = null; }
+            }
+            const items = detail?.items || [];
+            html += `<section class="content-card" data-cur-id="${cur.id}" style="margin-top:12px;"><div class="section-heading"><div><span class="eyebrow">منهج #${cur.id}${cur.level_name ? ` · ${this.escape(cur.level_name)}` : ""}</span><h3>${this.escape(cur.title)}</h3><p>${this.escape(cur.description || "")} ${cur.circle_name ? `· الحلقة: ${this.escape(cur.circle_name)}` : ""} · البنود: ${cur.items_count ?? 0}</p></div>${detail ? `<span class="status-pill ${detail.percentage === 100 ? "gold" : ""}">الإنجاز ${detail.percentage}%</span>` : ""}</div>
+              ${detail ? `<div class="dash-list">${items.map((item) => `<div class="dash-row"><div><strong>${this.escape(item.title)}</strong><small>${this.escape(item.item_type)}${item.surah_number ? ` · سورة ${item.surah_number}` : ""}${item.juz_number ? ` · جزء ${item.juz_number}` : ""}${item.from_page ? ` · صفحات ${item.from_page}-${item.to_page}` : ""}${item.skill_name ? ` · ${this.escape(item.skill_name)}` : ""} · ${item.completed ? "مكتمل" : "غير مكتمل"}</small></div>${canManage ? `<button class="secondary-button" type="button" data-cur-item="${item.id}" data-cur-completed="${item.completed ? "1" : "0"}">${item.completed ? "إلغاء الإتمام" : "تسجيل الإتمام"}</button>` : `<span class="status-pill ${item.completed ? "gold" : ""}">${item.completed ? "تم" : "—"}</span>`}</div>`).join("") || `<p class="muted">لا توجد بنود لهذا المنهج بعد.</p>`}</div>
+              ${detail.certificate ? `<p style="margin-top:8px;"><span class="status-pill gold">شهادة انتقال مستوى: ${this.escape(detail.certificate.title || detail.certificate.certificate_number || "")}</span></p>` : ""}` : `<p class="muted">اختاري طالبة لعرض نسبة الإنجاز.</p>`}</section>`;
+          }
+          curriculaBox.innerHTML = html || `<div class="empty-state"><h3>لا توجد مناهج بعد</h3></div>`;
+          curriculaBox.querySelectorAll("[data-cur-item]").forEach((button) => {
+            button.addEventListener("click", async () => {
+              try {
+                await this.apiPost("/api/curriculum?action=progress", {
+                  curriculum_id: Number(button.closest("[data-cur-id]")?.dataset.curId || 0),
+                  item_id: Number(button.dataset.curItem),
+                  student_id: Number(selectedStudent),
+                  completed: button.dataset.curCompleted !== "1",
+                });
+                await loadAll();
+              } catch (error) { window.alert(error?.message || "تعذر تحديث التقدم."); }
+            });
+          });
+        }
+        if (libraryBox) {
+          const lib = await this.apiGet("/api/curriculum?action=library");
+          const rows = lib?.data || [];
+          libraryBox.innerHTML = rows.length ? `<div class="dash-list">${rows.map((m) => `<div class="dash-row"><div><strong>${this.escape(m.title)}</strong><small>${this.escape(m.material_type)}${m.level_name ? ` · ${this.escape(m.level_name)}` : ""}${m.curriculum_title ? ` · ${this.escape(m.curriculum_title)}` : ""}${m.description ? ` · ${this.escape(m.description)}` : ""}</small></div>${m.material_type === "file" && m.file_url ? `<a class="secondary-button" href="${this.escape(m.file_url)}" target="_blank" rel="noopener">فتح الملف</a>` : m.url ? `<a class="secondary-button" href="${this.escape(m.url)}" target="_blank" rel="noopener">فتح الرابط</a>` : ""}</div>`).join("")}</div>` : `<p class="muted">لا توجد مواد في المكتبة بعد.</p>`;
+        }
+      } catch (error) {
+        if (curriculaBox) curriculaBox.innerHTML = `<div class="empty-state"><h3>تعذر تحميل المناهج</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+
+    const renderDraft = () => {
+      const box = content.querySelector("#cur-items-draft");
+      if (!box) return;
+      box.innerHTML = itemsDraft.length ? itemsDraft.map((it, i) => `<div class="dash-row"><div><strong>${this.escape(it.title)}</strong><small>${this.escape(it.item_type)}${it.surah_number ? ` · سورة ${it.surah_number}` : ""}${it.juz_number ? ` · جزء ${it.juz_number}` : ""}${it.from_page ? ` · صفحات ${it.from_page}-${it.to_page}` : ""}${it.skill_name ? ` · ${this.escape(it.skill_name)}` : ""}</small></div><button class="secondary-button" type="button" data-draft-remove="${i}">حذف</button></div>`).join("") : `<p class="muted">لم تُضاف بنود بعد.</p>`;
+      box.querySelectorAll("[data-draft-remove]").forEach((b) => b.addEventListener("click", () => { itemsDraft.splice(Number(b.dataset.draftRemove), 1); renderDraft(); }));
+    };
+
+    content.innerHTML = `
+      <div class="section-heading"><div><span class="eyebrow">المناهج والمكتبة</span><h3>${this.escape(title)}</h3><p>منهج لكل حلقة أو مستوى ببنود مرتبة (سورة / جزء / صفحات / مهارة تجويد)، ونسبة إنجاز، وشهادة انتقال مستوى عند الإتمام، ومكتبة مواد بروابط أو ملفات عبر طبقة الرفع.</p></div></div>
+      <section class="content-card"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;"><label>الطالبة لعرض الإنجاز<select id="cur-student">${students.map((s) => `<option value="${s.id}">${this.escape(s.full_name)}</option>`).join("")}</select></label><button class="secondary-button" id="cur-refresh" type="button">تحديث</button></div></section>
+      ${canManage ? `
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><h3>إنشاء منهج</h3><p>أضيفي بيانات المنهج ثم بنوده بالترتيب.</p></div></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+          <label>عنوان المنهج<input id="cur-title" placeholder="مثال: منهج المستوى الأول"></label>
+          <label>المستوى<input id="cur-level" placeholder="مثال: المستوى الأول"></label>
+          <label>الحلقة (اختياري)<select id="cur-circle"><option value="">بدون</option>${circles.map((c) => `<option value="${c.id}">${this.escape(c.name)}</option>`).join("")}</select></label>
+          <label>الوصف<input id="cur-desc"></label>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:10px;align-items:end;">
+          <label>نوع البند<select id="cur-item-type"><option value="surah">سورة</option><option value="juz">جزء</option><option value="pages">صفحات</option><option value="tajweed_skill">مهارة تجويد</option></select></label>
+          <label>عنوان البند<input id="cur-item-title" placeholder="مثال: سورة البقرة"></label>
+          <label>رقم السورة<input id="cur-surah" type="number" min="1" max="114"></label>
+          <label>رقم الجزء<input id="cur-juz" type="number" min="1" max="30" step="0.25"></label>
+          <label>صفحة من<input id="cur-from" type="number" min="1" max="604"></label>
+          <label>صفحة إلى<input id="cur-to" type="number" min="1" max="604"></label>
+          <label>مهارة التجويد<input id="cur-skill"></label>
+          <button class="secondary-button" id="cur-add-item" type="button">إضافة البند</button>
+        </div>
+        <div id="cur-items-draft" class="dash-list" style="margin-top:10px;"></div>
+        <button class="primary-button" id="cur-save" type="button" style="margin-top:10px;">حفظ المنهج</button>
+      </section>
+      <section class="content-card" style="margin-top:16px;">
+        <div class="section-heading"><div><h3>إضافة مادة للمكتبة</h3></div></div>
+        <form id="library-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
+          <label>العنوان<input name="title" required></label>
+          <label>النوع<select name="material_type"><option value="link">رابط</option><option value="file">ملف مرفوع</option></select></label>
+          <label>الرابط (لرابط)<input name="url" placeholder="https://..."></label>
+          <label>الملف (لملف: PDF أو صورة حتى 20MB)<input name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp"></label>
+          <label>المستوى<input name="level_name"></label>
+          <label>الوصف<input name="description"></label>
+          <button class="primary-button" type="submit">إضافة للمكتبة</button>
+        </form>
+      </section>` : ""}
+      <div id="curricula-list" style="margin-top:16px;"><div class="loading-state">جاري تحميل المناهج...</div></div>
+      <section class="content-card" style="margin-top:16px;"><div class="section-heading"><div><h3>مكتبة المواد</h3></div></div><div id="library-list"><div class="loading-state">جاري تحميل المكتبة...</div></div></section>`;
+
+    content.querySelector("#cur-student")?.addEventListener("change", (event) => { selectedStudent = event.target.value; loadAll(); });
+    content.querySelector("#cur-refresh")?.addEventListener("click", () => loadAll());
+    content.querySelector("#cur-add-item")?.addEventListener("click", () => {
+      const itemType = content.querySelector("#cur-item-type")?.value;
+      const item = {
+        item_type: itemType,
+        title: content.querySelector("#cur-item-title")?.value || "",
+        surah_number: content.querySelector("#cur-surah")?.value ? Number(content.querySelector("#cur-surah").value) : null,
+        juz_number: content.querySelector("#cur-juz")?.value ? Number(content.querySelector("#cur-juz").value) : null,
+        from_page: content.querySelector("#cur-from")?.value ? Number(content.querySelector("#cur-from").value) : null,
+        to_page: content.querySelector("#cur-to")?.value ? Number(content.querySelector("#cur-to").value) : null,
+        skill_name: content.querySelector("#cur-skill")?.value || null,
+      };
+      if (!item.title) { window.alert("اكتبي عنوان البند."); return; }
+      itemsDraft.push(item);
+      renderDraft();
+      for (const id of ["#cur-item-title", "#cur-surah", "#cur-juz", "#cur-from", "#cur-to", "#cur-skill"]) { const el = content.querySelector(id); if (el) el.value = ""; }
+    });
+    content.querySelector("#cur-save")?.addEventListener("click", async () => {
+      const payload = {
+        title: content.querySelector("#cur-title")?.value,
+        level_name: content.querySelector("#cur-level")?.value || null,
+        description: content.querySelector("#cur-desc")?.value || null,
+        circle_id: content.querySelector("#cur-circle")?.value ? Number(content.querySelector("#cur-circle").value) : null,
+        items: itemsDraft,
+      };
+      try {
+        await this.apiPost("/api/curriculum", payload);
+        itemsDraft = []; renderDraft();
+        for (const id of ["#cur-title", "#cur-level", "#cur-desc"]) { const el = content.querySelector(id); if (el) el.value = ""; }
+        await loadAll();
+      } catch (error) { window.alert(error?.message || "تعذر حفظ المنهج."); }
+    });
+    content.querySelector("#library-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      try {
+        const kind = form.get("material_type");
+        let documentId = null;
+        if (kind === "file") {
+          const file = form.get("file");
+          if (!file || !file.name) throw new Error("اختاري ملفًا للرفع.");
+          const fd = new FormData();
+          fd.append("file", file);
+          fd.append("document_type", "library_material");
+          fd.append("title", String(form.get("title") || file.name));
+          const res = await fetch("/api/uploads", { method: "POST", credentials: "include", body: fd });
+          const up = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(up?.message || up?.error || "تعذر رفع الملف.");
+          documentId = up?.data?.id;
+        }
+        await this.apiPost("/api/curriculum?action=library", {
+          title: form.get("title"),
+          material_type: kind,
+          url: kind === "link" ? form.get("url") : null,
+          document_id: documentId,
+          level_name: form.get("level_name") || null,
+          description: form.get("description") || null,
+        });
+        event.target.reset();
+        await loadAll();
+      } catch (error) { window.alert(error?.message || "تعذرت إضافة المادة."); }
+    });
+    renderDraft();
+    await loadAll();
+  }
+
+  async renderAttendanceWarningsModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    const canManage = this.isStaff() || this.hasRole("teacher");
+    const load = async () => {
+      try {
+        const result = await this.apiGet("/api/attendance-warnings?include_resolved=1");
+        const rows = result?.data || [];
+        content.innerHTML = `
+          <div class="section-heading"><div><span class="eyebrow">تنبيهات الغياب</span><h3>${this.escape(title)}</h3><p>تنبيه تلقائي عند تجاوز 3 غيابات غير معذورة في الشهر الميلادي بتوقيت Africa/Cairo. الغياب المعتمد بعذر لا يُحسب.</p></div><button class="secondary-button" id="warn-refresh" type="button">تحديث</button></div>
+          ${rows.length ? `<div class="dash-list">${rows.map((w) => `<section class="content-card" style="margin-top:12px;"><div class="section-heading"><div><span class="eyebrow">${this.escape(w.month_key)}</span><h3>${this.escape(w.student_name || `طالبة #${w.student_id}`)}</h3><p>الحلقة: ${this.escape(w.circle_name || "—")} · عدد الغيابات غير المعذورة: <strong>${this.escape(String(w.absence_count))}</strong> · الحالة: ${this.escape(w.status)}${w.action_taken ? ` · الإجراء: ${this.escape(w.action_taken)}` : ""}</p></div><span class="status-pill ${w.status === "open" ? "" : "gold"}">${w.status === "open" ? "مفتوح" : w.status === "resolved" ? "محلول" : "تم الاطلاع"}</span></div><p>${this.escape(w.message || "")}</p>${w.guardian_notified_at ? `<p class="muted">تم تنبيه ولي الأمر: ${this.escape(w.guardian_notified_at)}</p>` : ""}${canManage ? `<div style="display:flex;gap:8px;flex-wrap:wrap;">${w.status !== "resolved" ? `<button class="primary-button" type="button" data-warn-action="notify_guardian" data-warn-id="${w.id}">تنبيه ولي الأمر</button><button class="secondary-button" type="button" data-warn-action="acknowledge" data-warn-id="${w.id}">اطلاع</button><button class="secondary-button" type="button" data-warn-action="resolve" data-warn-id="${w.id}">إنهاء التنبيه</button>${this.isStaff() ? `<button class="secondary-button" type="button" data-warn-action="separate" data-warn-id="${w.id}">فصل</button>` : ""}` : ""}</div>` : ""}</section>`).join("")}</div>` : `<div class="empty-state"><h3>لا توجد تنبيهات غياب</h3><p>لم تتجاوز أي طالبة 3 غيابات غير معذورة في الشهر الحالي.</p></div>`}</section>`;
+        content.querySelector("#warn-refresh")?.addEventListener("click", load);
+        content.querySelectorAll("[data-warn-action]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            if (button.dataset.warnAction === "separate" && !window.confirm("تأكيد تسجيل إجراء الفصل/الإيقاف للطالبة؟")) return;
+            try {
+              await this.apiPatch("/api/attendance-warnings", { id: Number(button.dataset.warnId), action: button.dataset.warnAction });
+              await load();
+            } catch (error) { window.alert(error?.message || "تعذر تنفيذ الإجراء."); }
+          });
+        });
+      } catch (error) {
+        content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل التنبيهات</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      }
+    };
+    await load();
   }
 
   async renderQuranModule(title) {
@@ -10447,6 +10904,8 @@ export class App {
 
       const transferRows = (student.transfers || []).map((t) => `<div class="dash-row"><div><strong>${this.escape(t.from_circle_name || "—")} ← ${this.escape(t.to_circle_name || "—")}</strong><small>${this.escape(t.effective_date || t.transfer_date || "")} · السبب: ${this.escape(t.reason || "—")}</small></div></div>`).join("") || `<p class="muted">لا يوجد سجل نقل.</p>`;
 
+      const warningRows = (student.attendance_warnings || []).map((w) => `<div class="dash-row"><div><strong>تنبيه غياب — شهر ${this.escape(w.month_key || "")}${w.circle_name ? ` · ${this.escape(w.circle_name)}` : ""}</strong><small>عدد الغيابات غير المعذورة: ${this.escape(String(w.absence_count ?? 0))} · الحالة: ${this.escape(w.status || "")}${w.action_taken ? ` · الإجراء: ${this.escape(w.action_taken)}` : ""} · ${this.escape(w.message || "")}</small></div><span class="status-pill ${w.status === "open" ? "" : "gold"}">${w.status === "resolved" ? "محلول" : w.status === "open" ? "مفتوح" : "اطلاع"}</span></div>`).join("") || `<p class="muted">لا توجد تنبيهات غياب.</p>`;
+
       const docRows = (student.documents || []).map((d) => `<div class="dash-row"><div><strong>${this.escape(d.title || d.document_type || "مستند")}</strong><small>${this.escape(d.document_type || "")} · ${this.escape(d.status || "")} · ${this.escape(d.created_at || "")}</small></div>${d.url ? `<a class="secondary-button" href="${this.escape(d.url)}" target="_blank" rel="noopener">فتح</a>` : ""}</div>`).join("") || `<p class="muted">لا توجد مستندات مرفوعة.</p>`;
 
       const sponsorship = student.sponsorship || null;
@@ -10484,6 +10943,9 @@ export class App {
             <div class="dash-row"><div><strong>الكفالة</strong><small>${sponsorship ? `${this.escape(sponsorship.sponsor_name || sponsorship.full_name || "كفيل")} · ${this.escape(sponsorship.status || "")} · ${this.escape(sponsorship.start_date || "")}` : "لا توجد كفالة"}</small></div></div>
             <div class="dash-row"><div><strong>الاشتراك</strong><small>${subscription ? `${this.escape(subscription.package_name || "باقة")} · ${this.escape(subscription.status || "")} · ${this.escape(String(subscription.amount ?? subscription.price ?? ""))} ${this.escape(subscription.currency || "")}` : "لا يوجد اشتراك"}</small></div></div>
           </div>
+
+          <h4 style="margin-top:16px;">تنبيهات الغياب</h4>
+          <div class="dash-list">${warningRows}</div>
 
           <h4 style="margin-top:16px;">سجل النقل الموحد</h4>
           <div class="dash-list">${transferRows}</div>
@@ -13804,6 +14266,16 @@ export class App {
 
     const result = await this.apiGet("/api/attendance-excuses");
     const rows = result?.data || [];
+    const activeRole = this.user?.active_role || this.user?.role;
+    const canSubmit = activeRole === "student" || activeRole === "guardian";
+    const canReview = this.isStaff() || this.hasRole("teacher");
+    let absentRows = [];
+    if (canSubmit) {
+      try {
+        const att = await this.apiGet("/api/attendance");
+        absentRows = (att?.data || []).filter((row) => row.status === "absent");
+      } catch { absentRows = []; }
+    }
 
     const statusLabel = {
       pending: "قيد المراجعة",
@@ -13822,6 +14294,17 @@ export class App {
           تحديث
         </button>
       </div>
+
+      ${canSubmit ? `<section class="content-card" style="margin-bottom:16px;">
+        <div class="section-heading"><div><h3>تقديم عذر غياب</h3><p>يمكن تقديم العذر خلال 24 ساعة فقط من بداية الغياب بتوقيت Africa/Cairo، وبعده يرفض النظام مع ذكر السبب.</p></div></div>
+        <form id="excuse-submit-form" style="display:grid;gap:10px;">
+          <label>الغياب<select id="excuse-attendance" required><option value="">اختاري الغياب</option>${absentRows.map((row) => `<option value="${row.id}" data-session="${row.session_id}" data-student="${row.student_id}">${this.escape(row.student_name || "")} — جلسة ${this.escape(String(row.session_id))} · ${this.escape(row.session_date || row.date || "")} ${this.escape(row.start_time || "")}${row.note ? ` · ${this.escape(row.note)}` : ""}</option>`).join("")}</select></label>
+          <label>سبب الاعتذار<textarea id="excuse-reason" rows="2" required placeholder="اذكري سبب الغياب"></textarea></label>
+          <button class="primary-button" type="submit">إرسال العذر</button>
+          <p id="excuse-error" class="muted"></p>
+        </form>
+        ${absentRows.length ? "" : `<p class="muted">لا توجد غيابات مسجلة يمكن تقديم عذر لها.</p>`}
+      </section>` : ""}
 
       <div class="table-wrap">
         ${
@@ -13852,8 +14335,7 @@ export class App {
                       <td>${this.escape(row.submitted_at || "—")}</td>
                       <td>
                         ${
-                          row.status === "pending" &&
-                          ["admin","teacher"].includes(this.user?.role)
+                          row.status === "pending" && canReview
                             ? `
                               <button
                                 class="secondary-button excuse-review"
@@ -13892,6 +14374,28 @@ export class App {
       () => this.renderModule("attendance-excuses")
     );
 
+    content.querySelector("#excuse-submit-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const select = content.querySelector("#excuse-attendance");
+      const option = select?.selectedOptions?.[0];
+      const errorBox = content.querySelector("#excuse-error");
+      if (!option || !option.value) return;
+      try {
+        await this.apiPost("/api/attendance-excuses", {
+          attendance_id: Number(option.value),
+          session_id: Number(option.dataset.session),
+          student_id: Number(option.dataset.student),
+          excuse_text: content.querySelector("#excuse-reason")?.value || ""
+        });
+        window.alert("تم إرسال العذر وهو بانتظار المراجعة.");
+        await this.renderModule("attendance-excuses");
+      } catch (error) {
+        const message = error?.message || "تعذر إرسال العذر.";
+        if (errorBox) errorBox.textContent = message;
+        window.alert(message);
+      }
+    });
+
     content.querySelectorAll(".excuse-review").forEach(button => {
       button.addEventListener("click", async () => {
         button.disabled = true;
@@ -13917,8 +14421,8 @@ export class App {
 
           if (!response.ok) {
             throw new Error(
-              data.error ||
               data.message ||
+              data.error ||
               "تعذر تحديث الاعتذار."
             );
           }
@@ -17583,9 +18087,13 @@ export class App {
       ["teachers", "المعلمات", "فريق الأكاديمية", staff],
       ["circles", "الحلقات", "الفردية والجماعية", staff || this.hasRole("teacher")],
       ["quran", "القرآن والورد", "الحفظ والمراجعة", true],
+      ["recitations", "سجل التسميع", "التسميع والتقييم وتقارير الفترات", true],
+      ["attendance-warnings", "تنبيهات الغياب", "تنبيه 3 غيابات غير معذورة", true],
+      ["exams", "الاختبارات والدرجات", "إنشاء الاختبارات ورصد النتائج", true],
+      ["curriculum", "المناهج والمكتبة", "المناهج والإنجاز وشهادات الانتقال والمواد", true],
       ["attendance", "الحضور", "الحضور والمتابعة", true],
       ["attendance-excuses", "الاعتذارات", "مراجعة الاعتذارات", true],
-      ["tests", "الاختبارات", "اختبارات الطالبات", true],
+      ["tests", "اختبارات المحفوظ", "اختبارات الطالبات السريعة", true],
       ["question-bank", "بنك الأسئلة", "إدارة الأسئلة", staff || this.hasRole("teacher")],
       ["academic-materials", "المواد الأكاديمية", "المناهج والدروس", true],
       ["achievements", "الإنجازات", "النقاط والتحفيز", true],

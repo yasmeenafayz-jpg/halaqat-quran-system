@@ -35,6 +35,7 @@ const DOCUMENT_TYPES = [
   "acceptance_proof",
   "teacher_document",
   "certificate",
+  "library_material",
   "other",
 ];
 
@@ -70,6 +71,10 @@ async function canAccessDocument(db, user, doc) {
   if (!doc) return false;
   const staff = hasGlobalScope(user);
   if (staff) return true;
+
+  // Library files are readable by all signed-in non-sponsor users
+  // (sponsor is rejected earlier in handleGet).
+  if (doc.document_type === "library_material") return true;
 
   const scope = await resolveUserScope(db, user);
 

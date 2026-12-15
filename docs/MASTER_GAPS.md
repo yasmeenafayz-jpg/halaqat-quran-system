@@ -1,6 +1,6 @@
 # خريطة فجوات أكاديمية الأوَّابين — المرجع: `specs/alawwabin-master-brief.md`
 
-آخر تحديث: 2026-12-15 (المرحلة الثانية — بعد إضافة 061 والقبول وقائمة الانتظار والتجريبية وملفات الطالبات وأولياء الأمور والمعلمات والحلقات والنقل الموحد وطبقة الرفع).
+آخر تحديث: 2026-12-16 (المرحلة الثالثة — بعد إضافة 062 وسجل التسميع الكامل وتقارير الفترات الست وتسميع الرفيقة والبديلة والأعذار خلال 24 ساعة وتنبيه 3 غيابات بتوقيت القاهرة والاختبارات والمناهج والمكتبة).
 
 هذه الخريطة تغطي الأقسام الـ23 في المواصفات الرسمية. لكل بند حالة، وأسماء الملفات والجداول وواجهات API المرتبطة به. هي خريطة الطريق للمراحل التالية ولا يُحذف منها بند.
 
@@ -11,7 +11,7 @@
 - ⛔ **معطل**: موجود لكنه لا يعمل حاليًا.
 - ❌ **غير موجود**: لا يوجد له أصل في الكود أو القاعدة.
 
-> ملاحظة: الواجهة كلها في `src/app.js` (Vite) مع `src/main.js` و`src/styles/`، والـAPI في `functions/api/*.js`، والقاعدة في `migrations/*.sql` (61 ملفًا حتى `061_phase2_admissions_profiles_transfers_storage.sql`). الاختبارات المحلية في `scripts/`. لا توجد بيانات تجريبية معروضة في الإنتاج؛ الحسابات المحلية في D1 المحلية فقط.
+> ملاحظة: الواجهة كلها في `src/app.js` (Vite) مع `src/main.js` و`src/styles/`، والـAPI في `functions/api/*.js`، والقاعدة في `migrations/*.sql` (62 ملفًا حتى `062_phase3_recitations_attendance_exams_curriculum.sql`). الاختبارات المحلية في `scripts/`. لا توجد بيانات تجريبية معروضة في الإنتاج؛ الحسابات المحلية في D1 المحلية فقط.
 
 ---
 
@@ -23,7 +23,7 @@
 - ✅ **1.2 عدم الحذف قبل فحص الاعتماديات**: لم يُحذف ملف أو جدول أو API. توجد نسختان احتياطيتان `functions/api/_auth.backup-20260904-210303.js` و`functions/api/test-engine.backup-20260904-205006.js` غير مستوردتين، تُراجعان في مرحلة تنظيف لاحقة.
 - 🟡 **1.3 عدم وجود أزرار/صفحات شكلية**: الوحدات الأساسية حقيقية. أُخفيت صفحات الكافلة غير المصرح بها من قائمة التنقل في هذه المرحلة (`navigationItems` في `src/app.js`) بعد أن كانت تظهر وتُرجع 403. يبقى تدقيق بصري نهائي لكل الأزرار في مرحلة الواجهات.
 - ✅ **1.4 قاعدة بيانات مترابطة بلا بيانات تجريبية تُعرض كحقيقية**: اختبارات المرحلة الأولى على D1 المحلية فقط وتُنظّف بعدها.
-- ✅ **1.5 لا Migration مدمرة ولا نشر دون موافقة**: كل تغيير جديد في ملف Migration مستقل (`060_multi_role_active_session.sql`). الإنتاج لم يُلمس، وتطبيق 054–060 عليه ينتظر موافقة المالكة الصريحة ومفتاح النشر.
+- ✅ **1.5 لا Migration مدمرة ولا نشر دون موافقة**: كل تغيير جديد في ملف Migration مستقل (آخرها `062_phase3_recitations_attendance_exams_curriculum.sql`). الإنتاج لم يُلمس، وتطبيق 054–062 عليه ينتظر موافقة المالكة الصريحة ومفتاح النشر.
 
 ---
 
@@ -135,19 +135,19 @@
 
 ## 8) القرآن والتسميع والمتابعة (ثامنًا)
 
-**الحالة العامة: 🟡 قوي؛ ينقص توحيد بعض حقول التسميع والتقارير الموسمية/السنوية.**
+**الحالة العامة: ✅ سجل التسميع الكامل وتقارير الفترات الست وتسميع الرفيقة والبديلة مكتملة ومختبرة.**
 
-الملفات: `functions/api/quran-progress.js`، `functions/api/wird.js`، `functions/api/learning-plan.js`، `functions/api/buddy-recitation.js`، `functions/api/weekly-recitation.js`، `functions/api/buddy.js`، `functions/api/quran-annotations.js`، `functions/api/quran-resources.js`، `functions/api/streak.js`، `functions/api/reports.js`. الجداول: `quran_records`، `daily_wirds`، `learning_plans`، `buddy_recitations`، `weekly_recitations`، `student_streaks`، `quran_annotations`.
+الملفات: `functions/api/recitations.js` (جديد)، `functions/api/_cairo.js` (جديد)، `functions/api/quran-progress.js`، `functions/api/wird.js`، `functions/api/learning-plan.js`، `functions/api/buddy-recitation.js` (مع `buddy_substitute_requests` من 057 و`buddy_daily_followups` من 021)، `functions/api/weekly-recitation.js`، `functions/api/buddy.js`، `functions/api/quran-annotations.js`، `functions/api/quran-resources.js`، `functions/api/streak.js`، `functions/api/reports.js`، `functions/api/students.js`. الجداول: `recitation_records` (062)، `quran_records`، `daily_wirds`، `learning_plans`، `buddy_daily_followups`، `buddy_pairs`، `buddy_substitute_requests`، `weekly_recitations`، `student_streaks`، `quran_annotations`.
 
 - ✅ **8.1 الحفظ الجديد والمراجعة والتمكين**: `quran-progress.js` + `quran_records` (أنواع النشاط).
-- ✅ **8.2 التسميع التراكمي**: `wird.js` + `learning-plan.js` + `buddy-recitation.js` + `weekly-recitation.js`.
+- ✅ **8.2 التسميع التراكمي**: `wird.js` + `learning-plan.js` + `buddy-recitation.js` + `weekly-recitation.js`، وتسميع الرفيقة يسجل تم/لم يتم + ملاحظة، وتعتمده المعلمة فيدخل نشاطه في `daily_activity_logs` وسلسلة الإنجاز، وغياب الرفيقة يظهر تنبيهًا للمعلمة مع طلب «أطلب رفيقة» بديلة لليوم فقط من نفس الحلقة وعودة الأصلية تلقائيًا في اليوم التالي.
 - ✅ **8.3 الورد اليومي**: `daily_wirds` و`wird.js` و`streak.js`.
 - ✅ **8.4 الخطط الأسبوعية والشهرية**: `learning-plan.js` + `migrations/052_learning_plan_and_entitlements.sql`.
 - 🟡 **8.5 متابعة الختمات**: تتبع الحفظ والأجزاء والسور موجود في `quran-progress.js` والتقارير؛ لا وحدة «ختمة» مستقلة بعدد الختمات وتواريخها.
-- 🟡 **8.6 حقول جلسة التسميع الكاملة**: السورة والآيات والمقادير والتقييم والملاحظات مسجلة في المسارات؛ بعض الحقول (نوع الخطأ الدقيق/الواجب القادم) غير موحدة في كل الجداول والواجهات.
-- ✅ **8.7 سجل زمني متكامل لمستوى الطالبة**: `quran_records` + `reports.js` + `streak.js`.
-- 🟡 **8.8 التقارير: يومي/أسبوعي/شهري/تراكمي/موسمي/سنوي**: اليومي والأسبوعي والشهري والتراكمي والضعف والإتقان في `student-report`/`weekly-recitation`/`streak`؛ التجميع الموسمي والسنوي بصورة مستقلة محدود.
-- ✅ **8.9 عدم مطالبة الطالبة بتسجيل صوتها**: التسميع وتقييمه من المعلمة أو الرفيقة (`wird.js`، `buddy-recitation.js`).
+- ✅ **8.6 حقول جلسة التسميع الكاملة**: `recitations.js` + `recitation_records` (062): النوع (ورد يومي/سرد أسبوعي/سورة مكتملة/مراجعة)، المقدار من/إلى وصفحات مصحف المدينة، الحفظ والمراجعة والتمكين، نوع الخطأ وعدده وموضعه، الدرجة، ملاحظة المعلمة، والتاريخ. التسجيل من المعلمة فقط (الطالبة 403، ولا رفع صوت)، وسجل كامل لكل طالبة بفلترة بالنوع والفترة، ويظهر في ملف الطالبة وتقريرها.
+- ✅ **8.7 سجل زمني متكامل لمستوى الطالبة**: `recitation_records` + `quran_records` + `reports.js` + `streak.js`.
+- ✅ **8.8 التقارير: يومي/أسبوعي/شهري/تراكمي/موسمي/سنوي**: `GET /api/recitations?action=report` يعيد الفترات الست (يومي/أسبوعي/شهري/ربع/نصف/سنوي) محسوبة بتوقيت `Africa/Cairo` مع عدد التسميعات والمتوسطات والأخطاء، إضافة إلى تقارير الطالبة والسرد والسلسلة.
+- ✅ **8.9 عدم مطالبة الطالبة بتسجيل صوتها**: التسميع وتقييمه من المعلمة أو الرفيقة (`recitations.js`، `wird.js`، `buddy-recitation.js`)؛ لا يوجد أي حقل أو نموذج لرفع صوت من الطالبة.
 
 ---
 
@@ -155,15 +155,15 @@
 
 **الحالة العامة: ✅ معظمه مكتمل؛ 🟡 حضور المعلمات المستقلة ورفع مستندات الأعذار.**
 
-الملفات: `functions/api/attendance.js`، `functions/api/attendance-excuses.js`، `functions/api/teacher-leaves.js`، `functions/api/sessions.js`، `src/app.js`. الجداول: `attendance`، `attendance_excuses`، `attendance_warnings`، `teacher_leave_requests`، `sessions`.
+الملفات: `functions/api/attendance.js`، `functions/api/attendance-excuses.js`، `functions/api/attendance-warnings.js`، `functions/api/_attendance-warnings.js`، `functions/api/_cairo.js`، `functions/api/teacher-leaves.js`، `functions/api/sessions.js`، `functions/api/circle-room.js`، `src/app.js`. الجداول: `attendance`، `attendance_excuses`، `attendance_warnings`، `teacher_leave_requests`، `sessions`.
 
 - ✅ **9.1 حضور وغياب الطالبات**: `attendance.js` والربط بالجلسة والحلقة والطالبة، والحماية على الخادم.
 - 🟡 **9.2 حضور المعلمات**: إجازات المعلمات معتمدة (`teacher-leaves.js`) وبديل `teacher_leave_requests`؛ سجل حضور مستقل للمعلمة (حضور/غياب لكل جلسة) غير مفصل.
 - ✅ **9.3 الربط بالحلقة والجدول**: `session_id` + `circle_id` + `schedule_series`/`sessions`.
 - 🟡 **9.4 الاعتذارات والاستئذانات مع إرفاق مستند وسبب**: `attendance-excuses.js` يسجل السبب والدورة والاعتماد؛ إرفاق المستند كرابط/بيانات مع رفع ثنائي مؤجل.
 - ✅ **9.5 اعتماد العذر من الإدارة**: `attendance-excuses.js` + الإشعارات.
-- ✅ **9.6 تقديم العذر خلال 24 ساعة**: `migrations/049_attendance_excuse_deadline_24_hours.sql` + التحقق في `attendance-excuses.js`.
-- ✅ **9.7 تنبيه تجاوز 3 غيابات في الشهر**: `attendance_warnings` + `migrations/013` و`attendance.js`.
+- ✅ **9.6 تقديم العذر خلال 24 ساعة**: الطالبة أو ولي الأمر يقدمان العذر من واجهة/API خلال 24 ساعة من بدء الجلسة فقط، وبعدها يُرفض الطلب (409 `EXCUSE_DEADLINE_PASSED`) برسالة تظهر السبب. اعتُمد أن تكون المهلة من بدء الجلسة لا من منتصف اليوم، وأُصلح احتساب الموعد السابق الذي كان يرفض كل الأعذار. الإدارة/المعلمة تعتمان أو ترفضان، ويصبح الحضور `excused` عند الاعتماد ويعود `absent` عند الرفض مع إشعار الطالبة.
+- ✅ **9.7 تنبيه تجاوز 3 غيابات في الشهر**: `_attendance-warnings.js` + `attendance-warnings.js` + `migrations/062`: يعيد الحساب عند كل تسجيل/تعديل حضور وعند اعتماد/رفض عذر، ويحسب الشهر الميلادي بتوقيت `Africa/Cairo`، ويستبعد الغياب المعتمد بعذر، وينشئ/يحدّث تنبيهًا عند 3 غيابات غير معذورة أو أكثر مع العدد والشهر وإجراء (تنبيه ولي الأمر/فصل)، ويظهر في لوحة التنبيهات وملف الطالبة وتقريرها مع إشعارات للمعلمة والإدارة، ويُغلق تلقائيًا إذا انخفض العدد.
 - ✅ **9.8 إشعارات للمعنية**: `_notifications.js` + `notifications.js` مرتبطة بغياب/عذر/قبول.
 - ✅ **9.9 تقارير شهرية**: تقارير الحضور والإحصاءات في `attendance.js`/`reports.js`/`dashboard.js`.
 - ✅ **9.10 سجل تاريخي محمي**: تعديل الحضور/العذر مقيد بالدور و`scopeAllowsSession`، والعمليات الحساسة في `audit_logs`.
@@ -172,29 +172,29 @@
 
 ## 10) الاختبارات وبنك الأسئلة (عاشرًا)
 
-**الحالة العامة: ✅ معظمه مكتمل؛ 🟡 تقييم المستوى المستقل.**
+**الحالة العامة: ✅ الإنشاء من بنك الأسئلة أو أسئلة حرة ورصد الدرجات والنتيجة وسجل الطالبة وربطها بالتقرير مكتملة؛ 🟡 تقييم المستوى المستقل.**
 
-الملفات: `functions/api/question-bank.js`، `functions/api/tests.js`، `functions/api/test-engine.js`، `src/app.js`. الجداول: `question_bank`، `tests`، `test_questions`، `test_results`، `test_answers`.
+الملفات: `functions/api/exams.js`، `functions/api/question-bank.js`، `functions/api/tests.js`، `functions/api/test-engine.js`، `functions/api/reports.js`، `functions/api/students.js`، `src/app.js`. الجداول: `question_bank`، `tests` (موسّع في 062)، `test_questions` (062)، `test_results`، `test_answers`.
 
 - ✅ **10.1 بنك أسئلة مصنف بالمادة والمستوى**: `question-bank.js` + `question_bank` (أنواع شفهي/اختياري، مستوى، مادة).
 - ✅ **10.2 اختبارات القرآن والحفظ والمراجعة والتجويد**: `test-engine.js` يدعم الأسئلة من البنك والإنشاء المباشر.
-- ✅ **10.3 إنشاء اختبارات ودرجات وأسئلة ووقت**: `tests.js` + `test-engine.js`.
-- ✅ **10.4 التصحيح والنتائج**: `test-engine.js` + `test_results`.
+- ✅ **10.3 إنشاء اختبارات ودرجات وأسئلة ووقت**: `exams.js` + `tests`/`test_questions` (062) يدعم اختبارًا لحلقة أو لطالبة، مرتبطًا بمنهج أو جزء، بدرجة عظمى ومدة ونسبة نجاح وأسئلة من بنك الأسئلة أو حرة، مع صلاحيات المعلمة لحلقاتها والإدارة والمالكة للكل والكافلة 403.
+- ✅ **10.4 التصحيح والنتائج**: `exams.js` يرصد الدرجات ويحسب النسبة والنتيجة والنجاح/الرسوب تلقائيًا، ويعيد سجل اختبارات كل طالبة، ويظهر في ملفها وتقريرها.
 - 🟡 **10.5 تقييم المستوى**: النتائج والدرجات والمقارنة محفوظة؛ تصنيف مستوى الطالبة تلقائيًا بناء على النتائج غير مكتمل.
-- ✅ **10.6 تقارير الأداء ومقارنة النتائج**: `reports.js` + `teacher-assistant.js`.
-- ✅ **10.7 حفظ سجل الاختبارات**: `tests.js` و`test_results` محفوظة وتظهر حسب الدور.
+- ✅ **10.6 تقارير الأداء ومقارنة النتائج**: `reports.js` + `teacher-assistant.js` + `exams.js` (نتائج الاختبارات مرتبطة بتقرير الطالبة).
+- ✅ **10.7 حفظ سجل الاختبارات**: `exams.js` + `tests` + `tests.js` + `test_results`، والسجل محفوظ ويظهر لكل دور داخل نطاقه فقط.
 
 ---
 
 ## 11) المناهج والمواد (حادي عشر)
 
-**الحالة العامة: ✅ التصنيف والمحتوى موجودان؛ 🟡 رفع الملفات من الجهاز.**
+**الحالة العامة: ✅ التصنيف والمحتوى والمناهج المرتبة وشهادات الانتقال ومكتبة المواد بالملفات مكتملة ومختبرة.**
 
-الملفات: `functions/api/academic-materials.js`، `functions/api/quran-resources.js`، `functions/api/session-materials.js`، `functions/api/documents.js`، `src/app.js`. الجداول: `academic_materials`، `academic_material_items`، `quran_resources`، `session_materials`، `documents`.
+الملفات: `functions/api/curriculum.js`، `functions/api/academic-materials.js`، `functions/api/quran-resources.js`، `functions/api/session-materials.js`، `functions/api/documents.js`، `functions/api/uploads.js`، `src/app.js`. الجداول: `curricula`، `curriculum_items`، `curriculum_progress`، `curriculum_certificates`، `library_materials`، `academic_materials`، `academic_material_items`، `quran_resources`، `session_materials`، `documents`.
 
 - ✅ **11.1 المواد: القرآن، التجويد، القاعدة النورانية، نور البيان، التفسير، الفقه، الحديث، السيرة**: `academic-materials.js` يدعم المواد والتصنيفات والمستويات، ويمكن إضافة غيرها.
 - ✅ **11.2 إضافة برامج ومواد أخرى**: إدارة المواد والدروس عبر API والواجهة.
-- 🟡 **11.3 مكتبة مناهج وملفات ومرفقات مرتبطة بالمعلمات والطالبات والمستويات**: الروابط والبيانات والربط بالحلقة/الجلسة موجودة؛ رفع ملفات PDF/الصور من الجهاز يحتاج R2.
+- ✅ **11.3 مكتبة مناهج وملفات ومرفقات مرتبطة بالمعلمات والطالبات والمستويات**: `curriculum.js` + `curriculum_*` (062) لمنهج لكل حلقة/مستوى ببنود مرتبة (سورة/جزء/صفحات/مهارة تجويد) ونسبة إنجاز وشهادة انتقال مستوى في `certificates` عند الإتمام وربطها بملف الطالبة وتقريرها. المكتبة تقبل الروابط والملفات المرفوعة عبر `uploads.js` وطبقة `_storage.js` (`document_type = library_material`)، وتقرأها الطالبة لحلقاتها والمعلمة لحلقاتها والإدارة والمالكة للكل، والكافلة 403.
 
 ---
 
@@ -401,16 +401,16 @@
 | البند | العدد | النسبة |
 |---|---:|---:|
 | إجمالي البنود المرصودة في الأقسام الـ23 | **181** | 100% |
-| ✅ موجود وشغال | **143** | 79.0% |
-| 🟡 موجود وناقص | **37** | 20.4% |
+| ✅ موجود وشغال | **146** | 80.7% |
+| 🟡 موجود وناقص | **34** | 18.8% |
 | ⛔ معطل حاليًا | **0** | 0% |
 | ❌ غير موجود | **1** | 0.6% |
 
 **تفصيل سريع:**
 - الأقسام المكتملة بالكامل (كل بنودها ✅): الأدوار والصلاحيات (3)، المجتمع والتواصل (15) — مع ملاحظات الجولات السابقة.
-- أكبر تجمعات النواقص 🟡: التسجيل والقبول (2)، الطالبات (1)، المعلمات (3)، القرآن والتسميع (3)، الإحالات (3)، الامتثال/المطلوب تنفيذه (7).
+- أكبر تجمعات النواقص 🟡: التسجيل والقبول (2)، الطالبات (1)، المعلمات (3)، الحضور (3)، الإحالات (3)، الامتثال/المطلوب تنفيذه (7).
 - البند ❌ الوحيد: **الإرسال الخارجي للإشعارات (بريد/واتساب/SMS)**، ويتبعه عائق إرسال رمز استعادة كلمة المرور تلقائيًا؛ كلاهما يحتاج مزود خدمة وموافقة المالكة.
-- أبرز الفجوات المشتركة للمراحل التالية: تفعيل R2 الفعلي عند جاهزية الحساب، الإرسال الخارجي للإشعارات والبريد، إدارة الأدوار من واجهة الإعدادات، تجديد الكفالة وتذكيرات المواعيد، تقييم المعلمات وتقييم المستوى، الرسوم البيانية والتصدير الشامل لقوائم الطالبات، اختبار E2E آلي كامل، ثم تطبيق 054–061 على الإنتاج بعد الموافقة.
+- أبرز الفجوات المشتركة للمراحل التالية: تفعيل R2 الفعلي عند جاهزية الحساب، الإرسال الخارجي للإشعارات والبريد، إدارة الأدوار من واجهة الإعدادات، تجديد الكفالة وتذكيرات المواعيد، تقييم المعلمات وتقييم المستوى، حضور المعلمات المستقل، الرسوم البيانية والتصدير الشامل لقوائم الطالبات، اختبار E2E آلي كامل، ثم تطبيق 054–062 على الإنتاج بعد الموافقة.
 
 ## ما أُنجز في المرحلة الأولى تحديدًا
 
@@ -433,4 +433,16 @@
 - `functions/api/transfers.js` + `functions/api/reports.js`: النقل الموحد مع السجل والسبب والتاريخ ومنع التكرار والتعارض والامتلاء، وظهور النقل في ملف الطالبة وتقريرها.
 - `src/app.js`: حقل مصدر الطلب في نموذج الالتحاق العام، شاشات القبول والانتظار والتجريبية `trial-sessions`، ملف الطالبة مع الرفع والنقل، صفحة `guardians`، حقول المعلمة وملفها، إدارة الحلقات الكاملة، ورفع المستندات للمستخدمين.
 - `scripts/phase2-smoke.mjs`: **111/111** فحصًا للمرحلة الثانية، مع تنظيف بيانات الاختبار.
+- تحديث `docs/STATUS.md` و`CHANGELOG.md` و`docs/DEPLOY-CHECKLIST.md` و`CLAUDE.md`.
+
+## ما أُنجز في المرحلة الثالثة تحديدًا
+
+- `migrations/062_phase3_recitations_attendance_exams_curriculum.sql`: جدول `recitation_records`، وأعمدة `guardian_notified_at`/`action_taken`/`action_by`/`action_at` في `attendance_warnings`، وأعمدة الاختبارات في `tests` (`circle_id`، `curriculum_id`، `part_label`، `duration_minutes`، `passing_percentage`، `status`، `graded_by`، `graded_at`، `updated_at`) وجدول `test_questions`، وجداول `curricula`/`curriculum_items`/`curriculum_progress`/`curriculum_certificates`/`library_materials` وفهارس، كلها إضافية. أما بديلة الرفيقة فتستخدم `buddy_substitute_requests` الموجود من 057.
+- `functions/api/recitations.js` + `functions/api/_cairo.js`: تسجيل التسميع من المعلمة فقط، سجل كامل لكل طالبة بفلترة بالنوع والفترة، وتقرير الفترات الست (يومي/أسبوعي/شهري/ربع/نصف/سنوي) بتوقيت القاهرة.
+- `functions/api/buddy-recitation.js`: تسجيل الرفيقة تم/لم يتم + ملاحظة، اعتماد المعلمة وإدخال النشاط في السلسلة، تنبيه غياب الرفيقة للمعلمة، طلب «أطلب رفيقة» بديلة لليوم فقط، وعودة الأصلية في اليوم التالي.
+- `functions/api/attendance-excuses.js` + `functions/api/attendance-warnings.js` + `functions/api/_attendance-warnings.js`: مهلة 24 ساعة من بدء الجلسة مع رفض واضح بعدها، اعتماد/رفض المعلمة والإدارة، حساب الغيابات غير المعذورة في الشهر الميلادي بتوقيت `Africa/Cairo`، تنبيه 3 غيابات مع العدد والشهر والإجراء في لوحة التنبيهات وملف الطالبة وتقريرها، وتحديث تلقائي عند الحضور/العذر.
+- `functions/api/exams.js`: اختبار لحلقة أو طالبة مرتبط بمنهج/جزء، درجة عظمى ومدة ونسبة نجاح، أسئلة من البنك أو حرة، رصد الدرجات وحساب النتيجة والنجاح/الرسوب، سجل لكل طالبة، وربطه بتقريرها وملفها.
+- `functions/api/curriculum.js` + `functions/api/uploads.js`: منهج لكل حلقة/مستوى ببنود مرتبة ونسبة إنجاز وشهادة انتقال مستوى، ومكتبة مواد بروابط وملفات عبر طبقة الرفع (`library_material`).
+- `functions/api/students.js` + `functions/api/reports.js` + `src/app.js`: إظهار التسميع والاختبارات والتنبيهات والمناهج في ملف الطالبة وتقريرها، وصفحات تنقل جديدة: `recitations`، `exams`، `curriculum`، `attendance-warnings`، وتحديث صفحتي تسميع الرفيقة والاعتذارات، مع إخفاء نماذج الإنشاء/الإجراء عن الطالبة.
+- `scripts/phase3-smoke.mjs`: **126/126** فحصًا للمرحلة الثالثة (تسميع وتقارير الفترات، أعذار 24 ساعة، تنبيه 3 غيابات بتوقيت القاهرة، اختبارات وبنك أسئلة وربط التقرير، مناهج وشهادات ومكتبة ورفع، ورفض 403 للكافلة وغير المصرح لهم)، مع تنظيف بيانات الاختبار.
 - تحديث `docs/STATUS.md` و`CHANGELOG.md` و`docs/DEPLOY-CHECKLIST.md` و`CLAUDE.md`.

@@ -539,6 +539,17 @@ export async function onRequestPost({ request, env }) {
       )
       .run();
 
+    try {
+      const { recomputeAttendanceWarnings } = await import("./_attendance-warnings.js");
+      await recomputeAttendanceWarnings(env, {
+        studentId,
+        circleId: session.circle_id || null,
+        date: session.session_date || null,
+      });
+    } catch (warningError) {
+      console.error("CIRCLE_ROOM_WARNING_ERROR", warningError);
+    }
+
     await writeAudit(env, {
       userId: auth.user.id,
       action: "circle_room.attendance_updated",

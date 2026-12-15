@@ -1,5 +1,6 @@
 import { requirePermission, getCurrentUser } from "./_auth.js";
 import { hasGlobalScope, resolveUserScope } from "./_scope.js";
+import { attendanceWarningsForStudent } from "./_attendance-warnings.js";
 
 /**
  * الأوَّابين — Students API
@@ -293,6 +294,59 @@ async function getStudentProfile(db, studentId) {
     .all()
     .catch(() => ({ results: [] }));
 
+  const attendanceWarnings = await attendanceWarningsForStudent(db, studentId, {
+    includeResolved: true,
+  });
+
+  const recitationsRows = await db
+    .prepare(
+      `SELECT id, recitation_type, recitation_date, from_page, to_page, grade,
+              memorization_score, review_score, tamkeen_score, error_count,
+              error_type, teacher_note, created_at
+       FROM recitation_records
+       WHERE student_id = ?1
+       ORDER BY recitation_date DESC, id DESC LIMIT 10`
+    )
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const examsRows = await db
+    .prepare(
+      `      SELECT id, title, test_type, part_label, score, max_score, percentage,
+              passing_percentage, result, status, tested_at
+       FROM tests
+       WHERE student_id = ?1
+       ORDER BY tested_at DESC, id DESC LIMIT 10`
+    )
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const curriculaRows = await db
+    .prepare(
+      `SELECT cur.id, cur.title, cur.level_name,
+              (SELECT COUNT(*) FROM curriculum_items i WHERE i.curriculum_id = cur.id) AS total_count,
+              (SELECT COUNT(*) FROM curriculum_progress p
+               WHERE p.curriculum_id = cur.id AND p.student_id = ?1 AND p.status = 'completed') AS completed_count,
+              (SELECT c.title FROM curriculum_certificates cc
+               JOIN certificates c ON c.id = cc.certificate_id
+               WHERE cc.curriculum_id = cur.id AND cc.student_id = ?1 LIMIT 1) AS certificate_title
+       FROM curricula cur
+       WHERE cur.status = 'active'
+       ORDER BY cur.id DESC LIMIT 20`
+    )
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const curriculaProgress = (curriculaRows.results || []).map((row) => ({
+    ...row,
+    percentage: Number(row.total_count)
+      ? Math.round((Number(row.completed_count) / Number(row.total_count)) * 10000) / 100
+      : 0,
+  }));
+
   return {
     ...student,
     guardians: guardiansRows.results || [],
@@ -304,6 +358,10 @@ async function getStudentProfile(db, studentId) {
       ...doc,
       url: `/api/uploads?action=file&id=${doc.id}`,
     })),
+    attendance_warnings: attendanceWarnings,
+    recitations: recitationsRows.results || [],
+    exams: examsRows.results || [],
+    curricula: curriculaProgress,
   };
 }
 

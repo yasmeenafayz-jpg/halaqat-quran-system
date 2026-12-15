@@ -233,6 +233,60 @@ async function studentReport(db, studentId) {
     .all()
     .catch(() => ({ results: [] }));
 
+  const recitationRecords = await db
+    .prepare(`
+      SELECT id, recitation_type, recitation_date, from_page, to_page, grade,
+             memorization_score, review_score, tamkeen_score, error_count,
+             error_type, teacher_note
+      FROM recitation_records
+      WHERE student_id = ?1
+      ORDER BY recitation_date DESC, id DESC LIMIT 12
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const exams = await db
+    .prepare(`
+      SELECT id, title, test_type, part_label, score, max_score, percentage,
+             passing_percentage, result, status, tested_at
+      FROM tests
+      WHERE student_id = ?1
+      ORDER BY tested_at DESC, id DESC LIMIT 12
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const attendanceWarnings = await db
+    .prepare(`
+      SELECT w.*, c.name AS circle_name
+      FROM attendance_warnings w
+      LEFT JOIN circles c ON c.id = w.circle_id
+      WHERE w.student_id = ?1
+      ORDER BY w.month_key DESC, w.id DESC LIMIT 12
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const curricula = await db
+    .prepare(`
+      SELECT cur.id, cur.title, cur.level_name,
+             (SELECT COUNT(*) FROM curriculum_items i WHERE i.curriculum_id = cur.id) AS total_count,
+             (SELECT COUNT(*) FROM curriculum_progress p
+              WHERE p.curriculum_id = cur.id AND p.student_id = ?1 AND p.status = 'completed') AS completed_count,
+             (SELECT c.title FROM curriculum_certificates cc
+              JOIN certificates c ON c.id = cc.certificate_id
+              WHERE cc.curriculum_id = cur.id AND cc.student_id = ?1 LIMIT 1) AS certificate_title
+      FROM curricula cur
+      WHERE cur.status = 'active'
+      ORDER BY cur.id DESC LIMIT 12
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
+
   const absences = (attendance?.results || []).find((row) => row.status === "absent")?.total || 0;
   const totalSessions = (attendance?.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0);
   const qualityRows = memorization?.results || [];
@@ -292,6 +346,15 @@ async function studentReport(db, studentId) {
       rate: totalSessions ? Math.round(((totalSessions - absences) / totalSessions) * 100) : null,
     },
     tests: tests?.results || [],
+    exams: exams?.results || [],
+    recitation_records: recitationRecords?.results || [],
+    attendance_warnings: attendanceWarnings?.results || [],
+    curricula: (curricula?.results || []).map((row) => ({
+      ...row,
+      percentage: Number(row.total_count)
+        ? Math.round((Number(row.completed_count) / Number(row.total_count)) * 10000) / 100
+        : 0,
+    })),
     streak: streak || null,
     finance: {
       balance: Number(wallet?.balance || 0),

@@ -32,17 +32,24 @@ functions/api/_billing.js          حركة الرصيد وخصم الحصة ا�
 functions/api/referrals.js         أكواد الإحالة والخصومات
 functions/api/certificates.js      الشهادات والتحقق العلني
 functions/api/reports.js           تقرير الطالبة وتقرير المعلمات ولوحة الإدارة
-functions/api/buddy-recitation.js  التسميع اليومي مع الرفيقة والبديلة
+functions/api/buddy-recitation.js  التسميع اليومي مع الرفيقة والبديلة والتنبيهات
+functions/api/recitations.js        سجل التسميع الكامل وتقارير الفترات الست
+functions/api/attendance-warnings.js تنبيهات 3 غيابات غير معذورة
+functions/api/_attendance-warnings.js إعادة حساب التنبيهات بتوقيت Africa/Cairo
+functions/api/_cairo.js            تواريخ وأشهر القاهرة
+functions/api/exams.js             الاختبارات والأسئلة من البنك/الحرة والدرجات
+functions/api/curriculum.js        المناهج المرتبة والتقدم والشهادة والمكتبة
 functions/api/weekly-recitation.js السرد الأسبوعي
 functions/api/timetable.js         الجداول: المعلمة اليومي، جدول الإدارة، والأسبوعي للحلقات
 functions/api/_storage.js          طبقة التخزين المشتركة للرفع (محلي افتراضيًا، R2-ready)
 functions/api/uploads.js           رفع المستندات وتحميلها وقائمة الملفات
 functions/api/guardians.js         ملف ولي الأمر وربط الأبناء بحساب واحد
 functions/api/transfers.js         النقل الموحد بين الحلقات مع السجل والتحقق
-migrations/*.sql       مخطط D1 (61 ملفًا حتى الآن؛ 054–061 غير مطبقة على الإنتاج)
+migrations/*.sql       مخطط D1 (62 ملفًا حتى الآن؛ 054–062 غير مطبقة على الإنتاج)
 scripts/api-smoke.mjs  اختبار API محلي
 scripts/phase1-smoke.mjs اختبار المرحلة الأولى (الأدوار المتعددة والجداول وتقرير الكافلة)
 scripts/phase2-smoke.mjs اختبار المرحلة الثانية (القبول والانتظار والتجريبية والملفات والحلقات والنقل والرفع)
+scripts/phase3-smoke.mjs اختبار المرحلة الثالثة (التسميع والرفيقة والأعذار والتنبيهات والاختبارات والمناهج والمكتبة)
 docs/MASTER_GAPS.md    خريطة الفجوات للأقسام الـ23 في المواصفات
 docs/                  القرارات والحالة وتعليمات النشر
 ```
@@ -60,6 +67,7 @@ node scripts/api-smoke.mjs                                # اختبار API ا�
 node scripts/api-modules-smoke.mjs                        # اختبار الوحدات التسع
 node scripts/phase1-smoke.mjs                              # اختبار المرحلة الأولى (يحتاج تجهيز بيانات محلية مؤقتة)
 node scripts/phase2-smoke.mjs                              # اختبار المرحلة الثانية (ينشئ وينظف بياناته المحلية)
+node scripts/phase3-smoke.mjs                              # اختبار المرحلة الثالثة (ينشئ وينظف بياناته المحلية)
 ./scripts/backup-d1.sh                                    # نسخة احتياطية (بموافقة فقط)
 ```
 
@@ -109,6 +117,7 @@ node scripts/phase2-smoke.mjs                              # اختبار الم
 - كل Migration جديد: ملف جديد فقط، ولا يُطبَّق على الإنتاج دون موافقة.
 - بعد كل تغيير: `node --check` + `npm run build` + اختبار API عند اللزوم.
 - رفع الملفات يمر كله عبر `functions/api/_storage.js`: محلي داخل `upload_files` افتراضيًا، وللتحويل إلى R2 اضبطي إعداد `storage.provider = 'r2'` مع ربط `UPLOADS` (حد 20MB وأنواع PDF/PNG/JPG/WEBP).
+- المرحلة الثالثة: التسميع من المعلمة فقط ولا رفع صوت من الطالبة (`recitations.js`)، شهر التنبيهات والأعذار بتوقيت `Africa/Cairo`، الأعذار خلال 24 ساعة من بدء الجلسة فقط، والغياب المعتمد بعذر لا يُحسب في تنبيه 3 غيابات. الاختبارات في `exams.js` والمناهج/المكتبة في `curriculum.js`، وكلاهما 403 للكافلة.
 - لا تسجيل مباشر بالبريد؛ القبول عبر طلب الالتحاق ثم مراجعة الإدارة، ولا بوابة دفع.
 
 ## الاختبار المحلي

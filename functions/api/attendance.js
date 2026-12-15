@@ -8,8 +8,9 @@ import {
   resolveUserScope,
   pushIds,
   scopeAllowsStudent,
-  scopeAllowsSession,
-} from "./_scope.js";
+  	  scopeAllowsSession,
+	} from "./_scope.js";
+import { recomputeAttendanceWarnings } from "./_attendance-warnings.js";
 /**
  * الأوَّابين — Attendance API
  *
@@ -803,6 +804,16 @@ export async function onRequestPost(
       );
 
     try {
+      await recomputeAttendanceWarnings(context.env, {
+        studentId,
+        circleId: session.circle_id || null,
+        date: session.session_date || null,
+      });
+    } catch (warningError) {
+      console.error("ATTENDANCE_WARNING_ERROR", warningError);
+    }
+
+    try {
       if (status === "present") {
         await awardPoints(db, {
           studentId,
@@ -1056,6 +1067,20 @@ export async function onRequestPatch(
         db,
         attendanceId
       );
+
+    try {
+      const session = await db
+        .prepare(`SELECT circle_id, session_date FROM sessions WHERE id = ? LIMIT 1`)
+        .bind(Number(current.session_id))
+        .first();
+      await recomputeAttendanceWarnings(context.env, {
+        studentId: current.student_id,
+        circleId: session?.circle_id || null,
+        date: session?.session_date || null,
+      });
+    } catch (warningError) {
+      console.error("ATTENDANCE_WARNING_ERROR", warningError);
+    }
 
     return json({
       success: true,
