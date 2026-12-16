@@ -139,6 +139,8 @@ export async function onRequestGet({ request, env }) {
   if (!auth.ok) return auth.response;
 
   const db = env.DB;
+  const activeRole = auth.user?.active_role || auth.user?.role || "";
+  if (["teacher", "sponsor", "supervisor"].includes(activeRole)) return errorResponse("FORBIDDEN", 403);
 
   if (hasGlobalScope(auth.user)) {
     return json({
@@ -187,6 +189,8 @@ export async function onRequestPost({ request, env }) {
 
   if (!auth.ok) return auth.response;
 
+  const activeRole = auth.user?.active_role || auth.user?.role || "";
+  if (["teacher", "sponsor", "supervisor"].includes(activeRole)) return errorResponse("FORBIDDEN", 403);
   if (!hasGlobalScope(auth.user)) return errorResponse("FORBIDDEN", 403);
 
   const db = env.DB;

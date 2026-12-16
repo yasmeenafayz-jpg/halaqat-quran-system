@@ -4,6 +4,8 @@
 // Prices come from settings and teacher_rates only.
 // =========================================================
 
+import { applyStudentDiscount, createInvoice } from "./_finance.js";
+
 export const PRICE_NOT_SET_MESSAGE = "السعر غير محدد، تحدده الإدارة";
 
 export function isPriceAdmin(user) {
@@ -146,6 +148,10 @@ export async function moveWallet(
     reason = null,
     reference = null,
     createdBy = null,
+    paymentMethod = null,
+    proofFileId = null,
+    proofReference = null,
+    invoiceId = null,
   }
 ) {
   const wallet = await ensureWallet(db, studentId);
@@ -163,7 +169,8 @@ export async function moveWallet(
     signed = Math.abs(delta);
   }
 
-  const balanceAfter = Number(wallet.balance || 0) + signed;
+  const balanceBefore = Number(wallet.balance || 0);
+  const balanceAfter = balanceBefore + signed;
 
   if (balanceAfter < 0) {
     throw new Error("INSUFFICIENT_BALANCE");
@@ -181,8 +188,9 @@ export async function moveWallet(
   const transaction = await db
     .prepare(`
       INSERT INTO wallet_transactions
-        (student_id, tx_type, amount, balance_after, reason, reference, created_by)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        (student_id, tx_type, amount, balance_after, balance_before, reason, reference,
+         created_by, payment_method, proof_file_id, proof_reference, invoice_id)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
       RETURNING *
     `)
     .bind(
@@ -190,11 +198,39 @@ export async function moveWallet(
       type,
       signed,
       balanceAfter,
+      balanceBefore,
       reason,
       reference,
-      createdBy
+      createdBy,
+      paymentMethod,
+      proofFileId,
+      proofReference,
+      invoiceId
     )
     .first();
+
+  if (signed < 0) {
+    const plans = await db
+      .prepare(`
+        SELECT id, remaining_amount FROM prepaid_subscriptions
+        WHERE student_id = ?1 AND status = 'active' AND remaining_amount > 0
+        ORDER BY ends_on IS NULL, ends_on ASC, id ASC
+      `)
+      .bind(studentId)
+      .all()
+      .catch(() => ({ results: [] }));
+    let left = Math.abs(signed);
+    for (const plan of plans?.results || []) {
+      if (left <= 0) break;
+      const take = Math.min(Number(plan.remaining_amount || 0), left);
+      if (take <= 0) continue;
+      await db
+        .prepare(`UPDATE prepaid_subscriptions SET remaining_amount = MAX(0, remaining_amount - ?2), updated_at = CURRENT_TIMESTAMP WHERE id = ?1`)
+        .bind(plan.id, take)
+        .run();
+      left -= take;
+    }
+  }
 
   const threshold = await settingNumber(db, "fee.low_balance_threshold", 0);
 
@@ -272,7 +308,25 @@ export async function chargeIndividualSession(db, sessionId, userId = null) {
     return { charged: false, reason: "NO_DURATION" };
   }
 
-  const amount = Math.round(((rate * minutes) / 60) * 100) / 100;
+  const gross = Math.round(((rate * minutes) / 60) * 100) / 100;
+  const discount = await applyStudentDiscount(db, session.student_id, gross, "session");
+  const amount = discount.net_amount;
+
+  if (!(amount > 0)) {
+    const invoice = await createInvoice(db, {
+      document_type: "invoice",
+      kind: "session_charge",
+      student_id: session.student_id,
+      amount: gross,
+      discount_amount: discount.discount_amount,
+      net_amount: 0,
+      status: "paid",
+      paid_at: new Date().toISOString(),
+      description: `حصة فردية ${session.session_date} (${minutes} دقيقة)`,
+      created_by: userId,
+    });
+    return { charged: false, reason: "FULLY_DISCOUNTED", amount: 0, gross_amount: gross, discount_amount: discount.discount_amount, minutes, rate, invoice };
+  }
 
   try {
     const result = await moveWallet(db, {
@@ -284,12 +338,29 @@ export async function chargeIndividualSession(db, sessionId, userId = null) {
       createdBy: userId,
     });
 
+    const invoice = await createInvoice(db, {
+      document_type: "invoice",
+      kind: "session_charge",
+      student_id: session.student_id,
+      amount: gross,
+      discount_amount: discount.discount_amount,
+      net_amount: amount,
+      status: "paid",
+      paid_at: new Date().toISOString(),
+      description: `حصة فردية ${session.session_date} (${minutes} دقيقة)`,
+      wallet_transaction_id: result.transaction.id,
+      created_by: userId,
+    });
+
     return {
       charged: true,
       amount,
+      gross_amount: gross,
+      discount_amount: discount.discount_amount,
       minutes,
       rate,
       balance: result.wallet.balance,
+      invoice,
     };
   } catch (error) {
     return {

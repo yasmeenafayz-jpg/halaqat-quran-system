@@ -14,6 +14,7 @@ import { resolveUserScope, hasGlobalScope } from "./_scope.js";
 import { cairoWallTimeToUtc } from "./_cairo.js";
 import { recomputeAttendanceWarnings } from "./_attendance-warnings.js";
 import { createNotification } from "./_notifications.js";
+import { supervisorScopeIds } from "./_supervisor.js";
 
 function clean(value) {
   if (value === undefined || value === null) return null;
@@ -268,16 +269,17 @@ export async function onRequestPatch(context) {
     const user = auth.user;
     const role = activeRole(user);
     const admin = hasGlobalScope(user);
-    if (role === "sponsor" || (!admin && role !== "teacher")) {
-      return fail("FORBIDDEN", 403, { message: "مراجعة الاعتذارات متاحة للإدارة والمعلمة فقط." });
+    if (role === "sponsor" || (!admin && !["teacher", "supervisor"].includes(role))) {
+      return fail("FORBIDDEN", 403, { message: "مراجعة الاعتذارات متاحة للإدارة والمعلمة والمشرفة فقط." });
     }
 
     const data = await request.json().catch(() => null);
     const excuseId = validId(data?.id ?? data?.excuse_id ?? data?.excuseId);
     if (!excuseId) return fail("INVALID_EXCUSE_ID", 400);
 
+    const escalateAction = clean(data?.action) === "escalate" || clean(data?.status) === "escalated";
     const status = clean(data?.status);
-    if (!["approved", "rejected", "pending"].includes(status)) {
+    if (!escalateAction && !["approved", "rejected", "pending"].includes(status)) {
       return fail("INVALID_EXCUSE_STATUS", 400);
     }
 
@@ -293,7 +295,31 @@ export async function onRequestPatch(context) {
       .first();
     if (!existing) return fail("EXCUSE_NOT_FOUND", 404, { message: "الاعتذار غير موجود." });
 
-    if (!admin) {
+    if (!admin && role === "supervisor") {
+      const scope = await supervisorScopeIds(db, user.id);
+      if (!scope.studentIds.includes(Number(existing.student_id))) {
+        return fail("FORBIDDEN", 403, { message: "لا يمكنك مراجعة اعتذار خارج حلقاتك المسندة." });
+      }
+      if (escalateAction) {
+        if (existing.status !== "pending") return fail("EXCUSE_ALREADY_REVIEWED", 409);
+        const updated = await db
+          .prepare(`UPDATE attendance_excuses SET escalated_by = ?2, escalated_at = ?3, escalation_note = ?4, updated_at = CURRENT_TIMESTAMP WHERE id = ?1 RETURNING *`)
+          .bind(excuseId, user.id, new Date().toISOString(), clean(data?.note) || null)
+          .first();
+        const admins = await db.prepare(`SELECT DISTINCT user_id FROM user_roles WHERE role IN ('admin','owner') AND enabled = 1`).all().catch(() => ({ results: [] }));
+        for (const adminRow of admins?.results || []) {
+          try {
+            await createNotification(db, {
+              userId: adminRow.user_id, studentId: existing.student_id, type: "attendance_excuse_escalated",
+              title: "عذر مرفوع من المشرفة", message: "رفعت المشرفة عذر غياب للإدارة.", priority: "high",
+              sourceType: "attendance_excuse", sourceId: excuseId, dedupeKey: `attendance_excuse_escalated:${excuseId}`,
+            });
+          } catch {}
+        }
+        await writeAudit(env, { userId: user.id, action: "supervisor.excuse_escalated", entityType: "attendance_excuse", entityId: excuseId, details: { student_id: existing.student_id }, request });
+        return ok({ message: "تم رفع الاعتذار للإدارة.", data: updated });
+      }
+    } else if (!admin) {
       const teacherId = await teacherIdFor(db, user);
       if (!teacherId) return fail("FORBIDDEN", 403);
       const owns = await db
@@ -372,10 +398,10 @@ export async function onRequestPatch(context) {
 
     await writeAudit(env, {
       userId: user.id,
-      action: "attendance_excuse.reviewed",
+      action: role === "supervisor" ? "supervisor.excuse_reviewed" : "attendance_excuse.reviewed",
       entityType: "attendance_excuse",
       entityId: excuseId,
-      details: { status, student_id: existing.student_id },
+      details: { status, student_id: existing.student_id, by_role: role },
       request,
     });
 

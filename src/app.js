@@ -1595,6 +1595,9 @@ export class App {
       "teacher-assistant": ["مساعد المعلمة", "تحضير الحلقة وتقارير الطالبات"],
       streak: ["سلسلة الإنجاز", "الورد والكتابة والرفيقة والتسميع"],
       wallet: ["المحفظة والرسوم", "الاشتراك المقدم والأرصدة والأسعار"],
+      "finance-center": ["المركز المالي", "الفواتير والاشتراك المقدم والخصومات والإحالات"],
+      "sponsor-impact": ["أثر الكفالة", "تقدم المكفولة فقط"],
+      supervision: ["الإشراف", "متابعة الحلقات والمعلمات المسندة"],
       referrals: ["الإحالات", "الأكواد والخصومات والمكافآت"],
       certificates: ["الشهادات", "شهادات الإتمام والتحقق"],
       "trial-sessions": ["الحلقات التجريبية", "جدولة الحلقة التجريبية وتسجيل نتيجتها وتوصية المستوى"],
@@ -1762,6 +1765,21 @@ export class App {
 
       if (page === "referrals") {
         await this.renderReferralsModule(info[0]);
+        return;
+      }
+
+      if (page === "finance-center") {
+        await this.renderFinanceCenterModule(info[0]);
+        return;
+      }
+
+      if (page === "sponsor-impact") {
+        await this.renderSponsorImpactModule(info[0]);
+        return;
+      }
+
+      if (page === "supervision") {
+        await this.renderSupervisionModule(info[0]);
         return;
       }
 
@@ -3389,6 +3407,8 @@ export class App {
             <label>سعر الاشتراك المقدم<input id="price-subscription" type="number" min="0" step="0.01" placeholder="غير محدد" value="${pricing.subscription_amount != null ? Number(pricing.subscription_amount) : ""}"></label>
             <label>سعر ساعة الفردي<input id="price-hour" type="number" min="0" step="0.01" placeholder="غير محدد" value="${pricing.individual_hour != null ? Number(pricing.individual_hour) : ""}"></label>
             <label>حد التنبيه للرصيد المنخفض<input id="price-threshold" type="number" min="0" step="0.01" value="${Number(pricing.low_balance_threshold || 0)}"><small class="muted">0 = بدون تنبيه</small></label>
+            <label>نسبة خصم الإخوة %<input id="price-sibling" type="number" min="0" max="100" step="0.01" value="${Number(pricing.sibling_discount_percentage || 0)}"><small class="muted">تُطبق عند تفعيل خصم الإخوة</small></label>
+            <label>أيام التنبيه قبل تجديد الاشتراك<input id="price-renewal-days" type="number" min="0" step="1" value="${Number(pricing.prepaid_renewal_days || 7)}"></label>
           </div>
           <h4 style="margin-top:16px;">سعر مختلف لكل معلمة</h4>
           <div class="dash-list" id="teacher-rates">
@@ -3442,6 +3462,8 @@ export class App {
             subscription_amount: content.querySelector("#price-subscription")?.value ?? "",
             individual_hour: content.querySelector("#price-hour")?.value ?? "",
             low_balance_threshold: content.querySelector("#price-threshold")?.value ?? "",
+            sibling_discount_percentage: content.querySelector("#price-sibling")?.value ?? "",
+            prepaid_renewal_days: content.querySelector("#price-renewal-days")?.value ?? "",
             teacher_rates: Array.from(content.querySelectorAll("[data-rate-teacher]")).map((input) => ({
               teacher_id: Number(input.dataset.rateTeacher),
               hour_rate: input.value === "" ? null : Number(input.value),
@@ -3566,11 +3588,16 @@ export class App {
         <article class="report-card"><div class="report-card-icon">⚠️</div><div class="report-card-body"><span class="report-card-label">حد التنبيه</span><strong class="report-card-value">${Number(wallet.low_balance_threshold || 0).toFixed(2)}</strong></div></article>
       </div>
       ${wallet.low_balance ? `<div class="aw-notice" style="margin-top:12px;">تنبيه: رصيدك أقل من الحد المحدد. يرجى تجديد الاشتراك المقدم.</div>` : ""}
-      <section class="content-card" style="margin-top:16px;">
-        <div class="section-heading"><div><span class="eyebrow">الحركة</span><h3>سجل العمليات</h3></div></div>
+      ${(data?.alerts?.prepaid_renewal || []).length ? `<div class="aw-notice" style="margin-top:8px;">تنبيه تجديد الاشتراك المقدم: ${data.alerts.prepaid_renewal.map((p) => `ينتهي ${this.escape(String(p.ends_on || ""))} والمتبقي ${Number(p.remaining_amount || 0).toFixed(2)}`).join(" · ")}</div>` : ""}
+      <section class="content-card" style="margin-top:16px">
+        <div class="section-heading"><div><span class="eyebrow">الحركة</span><h3>سجل العمليات</h3><p>لكل حركة الرصيد قبل وبعد ومن عملها وطريقة الدفع والإثبات.</p></div></div>
         <div class="dash-list">
-          ${transactions.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.reason || row.tx_type)}</strong><small>${this.escape(String(row.created_at || ""))} · ${this.escape(row.created_by_name || "النظام")}</small></div><span class="status-pill ${Number(row.amount) < 0 ? "" : "gold"}">${Number(row.amount) > 0 ? "+" : ""}${Number(row.amount).toFixed(2)} · الرصيد ${Number(row.balance_after || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا توجد عمليات بعد.</p>`}
+          ${transactions.map((row) => `<div class="dash-row"><div><strong>${this.escape(row.reason || row.tx_type)}</strong><small>${this.escape(String(row.created_at || ""))} · ${this.escape(row.created_by_name || "النظام")}${row.payment_method ? ` · ${this.escape(row.payment_method)}` : ""}${row.proof_reference ? ` · إثبات: ${this.escape(row.proof_reference)}` : ""}${row.proof_file_id ? ` · ملف #${row.proof_file_id}` : ""}</small></div><span class="status-pill ${Number(row.amount) < 0 ? "" : "gold"}">${Number(row.amount) > 0 ? "+" : ""}${Number(row.amount).toFixed(2)} · قبل ${Number(row.balance_before || 0).toFixed(2)} ← بعد ${Number(row.balance_after || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا توجد عمليات بعد.</p>`}
         </div>
+      </section>
+      <section class="content-card" style="margin-top:16px">
+        <div class="section-heading"><div><span class="eyebrow">الاشتراك المقدم</span><h3>الأرصدة والخطط</h3></div></div>
+        <div class="dash-list">${(data?.prepaid || []).map((p) => `<div class="dash-row"><div><strong>${p.coverage_type === "curriculum" ? `مقرر: ${this.escape(p.curriculum_name || p.curriculum_id || "")}` : `فترة: ${this.escape(String(p.starts_on || ""))} — ${this.escape(String(p.ends_on || "مفتوحة"))}`}</strong><small>${this.escape(p.package_name || "")} · المتبقي ${Number(p.remaining_amount || 0).toFixed(2)} من ${Number(p.amount || 0).toFixed(2)}</small></div><span class="status-pill gold">${this.escape(this.statusLabel(p.status))}</span></div>`).join("") || `<p class="muted">لا يوجد اشتراك مقدم بعد.</p>`}</div>
       </section>`;
 
     content.querySelector("#wallet-back")?.addEventListener("click", () => this.renderModule("wallet"));
@@ -3649,6 +3676,320 @@ export class App {
         });
         await this.renderReferralsModule(title);
       } catch (error) { window.alert(error?.message || "تعذر الحفظ."); }
+    });
+  }
+
+  async renderFinanceCenterModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    const staff = this.isStaff();
+    let data = null;
+    let report = null;
+    let students = [];
+    let referral = null;
+    let wallet = null;
+    try {
+      data = await this.apiGet("/api/finance-center");
+      if (staff) {
+        report = (await this.apiGet("/api/finance-center?action=reports&period=month"))?.report || null;
+        referral = await this.apiGet("/api/finance-center?action=referrals").catch(() => null);
+        wallet = await this.apiGet("/api/wallet").catch(() => null);
+        students = Array.isArray(wallet?.students) ? wallet.students : [];
+      } else {
+        wallet = await this.apiGet("/api/wallet").catch(() => null);
+      }
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل المركز المالي</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+    const alerts = data?.alerts || {};
+    const invoices = data?.invoices || [];
+    const prepaid = data?.prepaid || [];
+    const discounts = data?.discounts || [];
+    const studentOptions = students.map((s) => `<option value="${s.id}">${this.escape(s.full_name)}${s.student_code ? ` (${this.escape(s.student_code)})` : ""}</option>`).join("");
+    const dueTotal = invoices.filter((i) => ["due", "overdue"].includes(i.status)).reduce((sum, i) => sum + Number(i.net_amount || 0), 0);
+    const invoiceRows = invoices.map((inv) => `<tr>
+      <td><strong>${this.escape(inv.invoice_number || "")}</strong><br><small class="muted">${this.escape(inv.kind || "")}</small></td>
+      <td>${this.escape(inv.student_name || (staff ? "—" : ""))}</td>
+      <td>${this.escape(inv.description || "—")}</td>
+      <td>${Number(inv.amount || 0).toFixed(2)}</td>
+      <td>${Number(inv.discount_amount || 0).toFixed(2)}</td>
+      <td><strong>${Number(inv.net_amount || 0).toFixed(2)}</strong></td>
+      <td><span class="status-pill ${inv.status === "paid" ? "gold" : inv.status === "overdue" ? "danger" : ""}">${inv.status === "paid" ? "مدفوعة" : inv.status === "overdue" ? "متأخرة" : inv.status === "due" ? "مستحقة" : this.escape(inv.status || "")}</span></td>
+      <td><button class="secondary-button" type="button" data-print-invoice="${inv.id}">طباعة / PDF</button>${staff && inv.status !== "paid" && inv.status !== "cancelled" ? `<button class="primary-button" type="button" data-pay-invoice="${inv.id}" style="margin-inline-start:6px">تحصيل</button>` : ""}</td>
+    </tr>`).join("") || `<tr><td colspan="8"><p class="muted">لا توجد فواتير بعد.</p></td></tr>`;
+
+    content.innerHTML = `
+      <section class="fc-hero">
+        <div><span class="eyebrow">الأوَّابين · المركز المالي</span><h3>${this.escape(title)}</h3><p>المحفظة والاشتراك المقدم والفواتير والخصومات والإحالات والتقارير المالية. كل الأسعار من شاشة «المحفظة والرسوم».</p></div>
+        <div class="fc-hero-badge">${staff ? `${invoices.length} فاتورة` : `${Number(wallet?.wallet?.balance || 0).toFixed(2)} ${this.escape(wallet?.wallet?.currency || "EGP")}`}</div>
+      </section>
+      <div class="fc-grid">
+        <article class="fc-card"><span>${staff ? "فواتير مستحقة" : "رصيدي"}</span><strong>${staff ? Number(dueTotal).toFixed(2) : Number(wallet?.wallet?.balance || 0).toFixed(2)}</strong><small>${staff ? `متأخرات: ${(alerts.overdue_invoices || []).length}` : "الرصيد المتاح في المحفظة"}</small></article>
+        <article class="fc-card"><span>اشتراكات مقدم نشطة</span><strong>${prepaid.filter((p) => p.status === "active").length}</strong><small>${prepaid.filter((p) => p.status === "active").map((p) => Number(p.remaining_amount || 0).toFixed(0)).reduce((a, b) => a + b, 0).toFixed(2)} متبقي</small></article>
+        <article class="fc-card"><span>خصومات نشطة</span><strong>${discounts.filter((d) => d.status === "active").length}</strong><small>${staff ? "يشمل خصم الإخوة والإحالات" : "الخصومات المطبقة على حسابك"}</small></article>
+        <article class="fc-card"><span>تنبيهات مالية</span><strong>${(alerts.prepaid_renewal || []).length + (alerts.low_balance || []).length}</strong><small>رصيد منخفض أو قرب تجديد</small></article>
+      </div>
+      ${(alerts.low_balance || []).length || (alerts.prepaid_renewal || []).length || (alerts.prepaid_low || []).length ? `
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">تنبيهات</span><h3>قبل نفاد الرصيد وقبل التجديد</h3></div></div>
+        <div class="dash-list">
+          ${(alerts.low_balance || []).map((r) => `<div class="dash-row"><strong>${this.escape(r.student_name || "طالبة")}</strong><span class="status-pill danger">رصيد منخفض: ${Number(r.balance || 0).toFixed(2)}</span></div>`).join("")}
+          ${(alerts.prepaid_low || []).map((r) => `<div class="dash-row"><strong>${this.escape(r.student_name || "طالبة")}</strong><span class="status-pill danger">متبقي الاشتراك ${Number(r.remaining_amount || 0).toFixed(2)}</span></div>`).join("")}
+          ${(alerts.prepaid_renewal || []).map((r) => `<div class="dash-row"><strong>${this.escape(r.student_name || "طالبة")}</strong><span class="status-pill">تجديد قريب: ${this.escape(String(r.ends_on || ""))}</span></div>`).join("")}
+        </div>
+      </section>` : ""}
+      ${staff && report ? `
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">تقارير الفترة</span><h3>إيراد ومصروف ومستحقات</h3><p>${this.escape(report.range?.label || "")} · مستحقات المعلمات ${Number(report.teacher_dues_total || 0).toFixed(2)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;"><a class="secondary-button" href="/api/finance-center?action=reports&period=month&format=csv" target="_blank">تصدير CSV</a><button class="secondary-button" type="button" id="fc-print-report">طباعة / PDF</button></div></div>
+        <div class="fc-grid">
+          <article class="fc-card"><span>إجمالي الإيراد</span><strong>${Number(report.revenue?.total || 0).toFixed(2)}</strong><small>دفعات ${Number(report.revenue?.payments || 0).toFixed(2)} + إيداعات ${Number(report.revenue?.wallet_deposits || 0).toFixed(2)} + كفالات ${Number(report.revenue?.sponsorship_payments || 0).toFixed(2)}</small></article>
+          <article class="fc-card"><span>المصروف</span><strong>${Number(report.expenses?.total || 0).toFixed(2)}</strong><small>${Number(report.expenses?.count || 0)} مصروف</small></article>
+          <article class="fc-card"><span>الصافي</span><strong>${Number(report.net || 0).toFixed(2)}</strong><small>إيراد − مصروف</small></article>
+          <article class="fc-card"><span>المتأخرات</span><strong>${Number(report.receivables?.overdue_total || 0).toFixed(2)}</strong><small>${Number(report.receivables?.overdue_count || 0)} فاتورة متأخرة</small></article>
+        </div>
+        <h4 style="margin-top:14px">مستحقات المعلمات</h4>
+        <div class="dash-list">${(report.teacher_dues || []).map((t) => `<div class="dash-row"><div><strong>${this.escape(t.teacher_name)}</strong><small>${t.sessions} حصة · ${t.minutes} دقيقة · نسبة ${t.share_percent}%</small></div><span class="status-pill gold">${Number(t.dues_total || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا توجد مستحقات في الفترة.</p>`}</div>
+        <h4 style="margin-top:14px">اللي محتاج تصرف</h4>
+        <div class="dash-list">${(report.needs_action?.overdue_invoices || []).map((i) => `<div class="dash-row"><strong>فاتورة ${this.escape(i.invoice_number)} — ${this.escape(i.student_name || "")}</strong><span class="status-pill danger">${Number(i.net_amount || 0).toFixed(2)} · ${this.escape(String(i.due_at || ""))}</span></div>`).join("") || `<p class="muted">لا توجد متأخرات.</p>`}</div>
+      </section>` : ""}
+      ${staff ? `
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">عمليات</span><h3>إيداع واشتراك مقدم وفواتير وخصومات</h3><p>الإيداع البنكي أو المحفظة يحتاج إثباتًا (رقم مرجع أو ملف مرفوع).</p></div></div>
+        <div id="fc-message"></div>
+        <div class="fc-forms">
+          <form id="fc-deposit-form" class="fc-form"><h4>إيداع يدوي</h4><select id="fc-dep-student" required>${studentOptions}</select><input id="fc-dep-amount" type="number" min="0.01" step="0.01" placeholder="المبلغ" required><select id="fc-dep-method"><option value="cash">كاش</option><option value="bank_transfer">تحويل بنكي</option><option value="mobile_wallet">محفظة إلكترونية</option></select><input id="fc-dep-proof" placeholder="رقم/مرجع الإثبات"><input id="fc-dep-reason" placeholder="السبب"><button class="primary-button" type="submit">حفظ الإيداع</button></form>
+          <form id="fc-prepaid-form" class="fc-form"><h4>اشتراك مقدم جديد</h4><select id="fc-pre-student" required>${studentOptions}</select><input id="fc-pre-amount" type="number" min="0.01" step="0.01" placeholder="القيمة قبل الخصم" required><select id="fc-pre-coverage"><option value="period">مدة</option><option value="curriculum">مقرر</option></select><input id="fc-pre-curriculum" type="number" min="1" placeholder="رقم المقرر (للمقرر)"><input id="fc-pre-start" type="date"><input id="fc-pre-end" type="date"><select id="fc-pre-method"><option value="cash">كاش</option><option value="bank_transfer">تحويل بنكي</option><option value="mobile_wallet">محفظة إلكترونية</option></select><input id="fc-pre-proof" placeholder="مرجع الإثبات"><button class="primary-button" type="submit">إنشاء الاشتراك</button></form>
+          <form id="fc-invoice-form" class="fc-form"><h4>فاتورة جديدة</h4><select id="fc-inv-student" required>${studentOptions}</select><select id="fc-inv-kind"><option value="fee">رسوم</option><option value="subscription">اشتراك</option></select><input id="fc-inv-amount" type="number" min="0.01" step="0.01" placeholder="المبلغ" required><input id="fc-inv-due" type="date"><input id="fc-inv-desc" placeholder="وصف الفاتورة"><button class="primary-button" type="submit">إنشاء الفاتورة</button></form>
+          <form id="fc-discount-form" class="fc-form"><h4>خصم مبلغ أو نسبة</h4><select id="fc-disc-student" required>${studentOptions}</select><select id="fc-disc-type"><option value="amount">مبلغ</option><option value="percentage">نسبة %</option></select><input id="fc-disc-value" type="number" min="0.01" step="0.01" placeholder="القيمة" required><input id="fc-disc-reason" placeholder="السبب" required><input id="fc-disc-end" type="date"><button class="primary-button" type="submit">إضافة الخصم</button></form>
+          <form id="fc-sibling-form" class="fc-form"><h4>خصم الإخوة</h4><input id="fc-sib-guardian" type="number" min="1" placeholder="رقم حساب ولي الأمر"><input id="fc-sib-student" type="number" min="1" placeholder="أو رقم طالبة من الإخوة"><input id="fc-sib-value" type="number" min="0.01" max="100" step="0.01" placeholder="نسبة الخصم (اتركيه فارغًا لاستخدام الإعداد)"><button class="primary-button" type="submit">تطبيق خصم الإخوة</button></form>
+          <form id="fc-referral-form" class="fc-form"><h4>تطبيق إحالة</h4><input id="fc-ref-code" placeholder="كود الإحالة AW…" required><select id="fc-ref-student" required>${studentOptions}</select><button class="primary-button" type="submit">تطبيق الإحالة</button></form>
+          <form id="fc-sponsor-renew-form" class="fc-form"><h4>تجديد كفالة</h4><input id="fc-sp-id" type="number" min="1" placeholder="رقم الكفالة" required><input id="fc-sp-months" type="number" min="0" placeholder="عدد الأشهر"><input id="fc-sp-amount" type="number" min="0" step="0.01" placeholder="مبلغ مضاف"><input id="fc-sp-end" type="date" placeholder="تاريخ نهاية جديد"><button class="primary-button" type="submit">تجديد الكفالة</button></form>
+        </div>
+      </section>` : ""}
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">فواتير وإيصالات</span><h3>سجل الفواتير</h3><p>ترقيم تسلسلي وتاريخ وهوية الأكاديمية، قابلة للطباعة أو الحفظ PDF من المتصفح.</p></div></div>
+        <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>الرقم</th><th>الطالبة</th><th>الوصف</th><th>المبلغ</th><th>الخصم</th><th>الصافي</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>${invoiceRows}</tbody></table></div>
+      </section>
+      <div class="fc-two">
+        <section class="content-card fc-section"><div class="section-heading"><div><span class="eyebrow">اشتراكات مقدم</span><h3>الخطط والأرصدة المتبقية</h3></div></div><div class="dash-list">${prepaid.map((p) => `<div class="dash-row"><div><strong>${this.escape(p.student_name || "")} — ${p.coverage_type === "curriculum" ? `مقرر ${this.escape(p.curriculum_name || p.curriculum_id || "")}` : `${this.escape(String(p.starts_on || ""))} → ${this.escape(String(p.ends_on || ""))}`}</strong><small>${this.escape(p.package_name || "")} · متبقي ${Number(p.remaining_amount || 0).toFixed(2)} من ${Number(p.amount || 0).toFixed(2)}</small></div><span class="status-pill gold">${this.escape(this.statusLabel(p.status))}</span></div>`).join("") || `<p class="muted">لا توجد اشتراكات مقدمة.</p>`}</div></section>
+        <section class="content-card fc-section"><div class="section-heading"><div><span class="eyebrow">خصومات</span><h3>الخصومات المعتمدة</h3></div></div><div class="dash-list">${discounts.map((d) => `<div class="dash-row"><div><strong>${this.escape(d.student_name || "")} — ${d.discount_type === "percentage" ? `${Number(d.value)}%` : Number(d.value).toFixed(2)}</strong><small>${this.escape(d.reason || "")} · ${d.source === "sibling" ? "إخوة" : d.source === "referral" ? "إحالة" : "إدارة"}${d.ends_on ? ` · حتى ${this.escape(d.ends_on)}` : ""}</small></div><span class="status-pill ${d.status === "active" ? "gold" : ""}">${d.status === "active" ? "نشط" : "موقوف"}</span></div>`).join("") || `<p class="muted">لا توجد خصومات.</p>`}</div></section>
+      </div>
+      ${staff && referral ? `<section class="content-card fc-section"><div class="section-heading"><div><span class="eyebrow">إحالات</span><h3>تقرير الإحالات</h3><p>${referral.totals?.referrals || 0} إحالة · ${referral.totals?.accepted || 0} مقبولة · خصومات ${Number(referral.totals?.new_discounts || 0).toFixed(2)} · مكافآت ${Number(referral.totals?.owner_rewards || 0).toFixed(2)}</p></div><a class="secondary-button" href="/api/referrals" target="_blank">واجهة الإحالات</a></div><div class="dash-list">${(referral.referrals || []).slice(0, 15).map((r) => `<div class="dash-row"><div><strong>${this.escape(r.owner_student_name || r.owner_user_name || r.referral_code)} → ${this.escape(r.new_student_name || "—")}</strong><small>${this.escape(r.referral_code)} · خصم المحال ${Number(r.new_discount || 0).toFixed(2)} · مكافأة صاحب الكود ${Number(r.owner_reward || 0).toFixed(2)}${r.owner_reward_credited ? " ✓ مصروفة" : ""}</small></div><span class="status-pill ${r.status === "accepted" ? "gold" : ""}">${r.status === "accepted" ? "مقبولة" : "قيد المراجعة"}</span></div>`).join("") || `<p class="muted">لا توجد إحالات.</p>`}</div></section>` : ""}
+    `;
+
+    const msg = content.querySelector("#fc-message");
+    const post = async (url, payload) => {
+      await this.apiPost(url, payload);
+      await this.renderFinanceCenterModule(title);
+    };
+    const bind = (id, handler) => {
+      const form = content.querySelector(`#${id}`);
+      if (!form) return;
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try { await handler(form); } catch (error) { if (msg) msg.innerHTML = `<div class="aw-notice">${this.escape(error?.message || "تعذر الحفظ")}</div>`; else window.alert(error?.message || "تعذر الحفظ"); }
+      });
+    };
+    bind("fc-deposit-form", (f) => post("/api/wallet", { action: "deposit", student_id: Number(content.querySelector("#fc-dep-student").value), amount: Number(content.querySelector("#fc-dep-amount").value), method: content.querySelector("#fc-dep-method").value, proof_reference: content.querySelector("#fc-dep-proof").value, reason: content.querySelector("#fc-dep-reason").value || "إيداع يدوي" }));
+    bind("fc-prepaid-form", (f) => post("/api/finance-center", { action: "prepaid", student_id: Number(content.querySelector("#fc-pre-student").value), amount: Number(content.querySelector("#fc-pre-amount").value), coverage_type: content.querySelector("#fc-pre-coverage").value, curriculum_id: Number(content.querySelector("#fc-pre-curriculum").value) || null, starts_on: content.querySelector("#fc-pre-start").value || undefined, ends_on: content.querySelector("#fc-pre-end").value || undefined, method: content.querySelector("#fc-pre-method").value, proof_reference: content.querySelector("#fc-pre-proof").value || undefined }));
+    bind("fc-invoice-form", (f) => post("/api/finance-center", { action: "invoice", student_id: Number(content.querySelector("#fc-inv-student").value), kind: content.querySelector("#fc-inv-kind").value, amount: Number(content.querySelector("#fc-inv-amount").value), due_at: content.querySelector("#fc-inv-due").value || undefined, description: content.querySelector("#fc-inv-desc").value }));
+    bind("fc-discount-form", (f) => post("/api/finance-center", { action: "discount", student_id: Number(content.querySelector("#fc-disc-student").value), discount_type: content.querySelector("#fc-disc-type").value, value: Number(content.querySelector("#fc-disc-value").value), reason: content.querySelector("#fc-disc-reason").value, ends_on: content.querySelector("#fc-disc-end").value || undefined }));
+    bind("fc-sibling-form", (f) => post("/api/finance-center", { action: "sibling-discounts", guardian_user_id: Number(content.querySelector("#fc-sib-guardian").value) || undefined, student_id: Number(content.querySelector("#fc-sib-student").value) || undefined, value: Number(content.querySelector("#fc-sib-value").value) || undefined }));
+    bind("fc-referral-form", (f) => post("/api/finance-center", { action: "apply-referral", referral_code: content.querySelector("#fc-ref-code").value, new_student_id: Number(content.querySelector("#fc-ref-student").value) }));
+    bind("fc-sponsor-renew-form", (f) => post("/api/finance-center", { action: "renew-sponsorship", sponsorship_id: Number(content.querySelector("#fc-sp-id").value), extension_months: Number(content.querySelector("#fc-sp-months").value) || undefined, added_amount: Number(content.querySelector("#fc-sp-amount").value) || undefined, end_date: content.querySelector("#fc-sp-end").value || undefined }));
+
+    const byId = new Map(invoices.map((i) => [Number(i.id), i]));
+    content.querySelectorAll("[data-print-invoice]").forEach((btn) => btn.addEventListener("click", () => {
+      const inv = byId.get(Number(btn.dataset.printInvoice));
+      if (!inv) return;
+      const w = window.open("", "_blank", "width=820,height=900");
+      if (!w) { window.print(); return; }
+      w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${this.escape(inv.invoice_number)}</title><style>body{font-family:Tahoma,Arial,sans-serif;padding:32px;color:#18352d;background:#fffdf7}.h{border-bottom:4px solid #c9a24b;padding-bottom:14px;margin-bottom:20px}.h h1{margin:0;color:#103f34}.h p{margin:4px 0;color:#6b7d75}table{width:100%;border-collapse:collapse;margin-top:18px}td,th{border:1px solid #d9e5df;padding:10px;text-align:right}.tot{font-size:20px;font-weight:700;color:#155e4b}.f{margin-top:28px;font-size:12px;color:#6b7d75}</style></head><body><div class="h"><h1>أكاديمية الأوَّابين</h1><p>${this.escape(inv.document_type === "receipt" ? "إيصال" : "فاتورة")} ${this.escape(inv.invoice_number)} · ${this.escape(String(inv.created_at || ""))}</p><p>الطالبة: ${this.escape(inv.student_name || "—")} · الحالة: ${this.escape(inv.status || "")}</p></div><p>${this.escape(inv.description || "")}</p><table><tr><th>البند</th><th>القيمة</th></tr><tr><td>المبلغ</td><td>${Number(inv.amount || 0).toFixed(2)} ${this.escape(inv.currency || "EGP")}</td></tr><tr><td>الخصم</td><td>${Number(inv.discount_amount || 0).toFixed(2)}</td></tr><tr><td class="tot">الصافي</td><td class="tot">${Number(inv.net_amount || 0).toFixed(2)} ${this.escape(inv.currency || "EGP")}</td></tr></table><p class="f">${inv.payment_method ? `طريقة الدفع: ${this.escape(inv.payment_method)} · ` : ""}${inv.due_at ? `تاريخ الاستحقاق: ${this.escape(inv.due_at)} · ` : ""}هوية الأكاديمية: الأوَّابين لتعليم القرآن الكريم</p><script>window.onload=()=>setTimeout(()=>window.print(),200)<\/script></body></html>`);
+      w.document.close();
+    }));
+    content.querySelectorAll("[data-pay-invoice]").forEach((btn) => btn.addEventListener("click", async () => {
+      try { await this.apiPost("/api/finance-center", { action: "pay-invoice", id: Number(btn.dataset.payInvoice), method: "cash" }); await this.renderFinanceCenterModule(title); } catch (error) { window.alert(error?.message || "تعذر التحصيل"); }
+    }));
+    content.querySelector("#fc-print-report")?.addEventListener("click", () => window.print());
+  }
+
+  async renderSponsorImpactModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    let sponsorships = [];
+    let selected = Number(this._sponsorImpactId) || null;
+    try {
+      const list = await this.apiGet("/api/sponsorships");
+      sponsorships = list?.data?.sponsorships || list?.data || [];
+      if (!Array.isArray(sponsorships)) sponsorships = [];
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الكفالات</h3><p>${this.escape(error?.message || "")}</p></div>`;
+      return;
+    }
+    if (sponsorships.length && !sponsorships.some((s) => Number(s.id) === Number(selected))) selected = Number(sponsorships[0].id);
+    let report = null;
+    if (selected) report = await this.apiGet(`/api/finance-center?action=sponsor-report&sponsorship_id=${selected}`).catch((error) => ({ error: error?.message || "تعذر تحميل التقرير" }));
+    const escape = (v) => this.escape(v);
+    content.innerHTML = `
+      <section class="fc-hero"><div><span class="eyebrow">أثر الكفالة</span><h3>${escape(title)}</h3><p>تقدم المكفولة فقط: الحضور والتسميع والاختبارات وإنجاز المنهج. بدون أي رصيد أو ملاحظات داخلية.</p></div></section>
+      ${sponsorships.length ? `<section class="content-card fc-section"><label>اختر الكفالة<select id="sponsor-impact-select">${sponsorships.map((s) => `<option value="${s.id}" ${Number(s.id) === selected ? "selected" : ""}>${escape(s.title || `كفالة #${s.id}`)} · ${escape(s.status || "")}</option>`).join("")}</select></label></section>` : `<div class="empty-state"><h3>لا توجد كفالات مرتبطة بحسابك</h3></div>`}
+      ${report && !report.error ? `
+      <section class="fc-hero fc-section" style="margin-top:14px"><div><span class="eyebrow">${escape(report.sponsorship?.status || "")}</span><h3>${escape(report.sponsorship?.title || "تقرير الأثر")}</h3><p>${escape(report.sponsorship?.start_date || "")} — ${escape(report.sponsorship?.end_date || "")}</p></div><button class="secondary-button" type="button" onclick="window.print()">طباعة / PDF</button></section>
+      <div class="fc-grid">${(report.beneficiaries || []).map((b) => `<article class="fc-card"><span>${escape(b.student?.full_name || "")}</span><strong>حضور ${b.progress?.attendance_percent == null ? "—" : `${b.progress.attendance_percent}%`}</strong><small>تسميع ${b.progress?.recitations_count || 0} · متوسط ${b.progress?.recitation_average ?? "—"} · اختبارات ${b.progress?.exams_count || 0} · متوسط ${b.progress?.exam_average ?? "—"} · بنود منهج مكتملة ${b.progress?.curriculum_completed_items || 0}</small></article>`).join("") || `<p class="muted">لا توجد مكفولات مرتبطة بهذه الكفالة.</p>`}</div>` : report?.error ? `<div class="aw-notice">${escape(report.error)}</div>` : ""}
+    `;
+    content.querySelector("#sponsor-impact-select")?.addEventListener("change", (e) => { this._sponsorImpactId = Number(e.target.value); this.renderSponsorImpactModule(title); });
+  }
+
+  async renderSupervisionModule(title) {
+    const content = this.root.querySelector("#module-live-content");
+    if (!content) return;
+    const esc = (v) => this.escape(v);
+    if (this.isStaff()) {
+      let dir;
+      try { dir = await this.apiGet("/api/supervisor?action=supervisors"); } catch (error) { content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل الإشراف</h3><p>${esc(error?.message || "")}</p></div>`; return; }
+      const supervisors = dir?.supervisors || [];
+      const assignments = dir?.assignments || [];
+      const circles = dir?.circles || [];
+      const teachers = dir?.teachers || [];
+      const users = dir?.assignable_users || [];
+      content.innerHTML = `
+        <section class="fc-hero"><div><span class="eyebrow">الإدارة · الإشراف</span><h3>${esc(title)}</h3><p>إسناد دور المشرفة للمستخدمين وتحديد الحلقات والمعلمات المسندة لكل مشرفة. المشرفة لا ترى أي بيانات مالية أو إعدادات أو إدارة أدوار.</p></div><div class="fc-hero-badge">${supervisors.length} مشرفة</div></section>
+        <div id="sup-admin-msg"></div>
+        <section class="content-card fc-section">
+          <div class="section-heading"><div><span class="eyebrow">دور جديد</span><h3>إسناد دور المشرفة</h3></div></div>
+          <form id="sup-grant-form" class="fc-form" style="max-width:520px"><select id="sup-grant-user" required><option value="">اختر مستخدمة…</option>${users.map((u) => `<option value="${u.id}">${esc(u.full_name)} · ${esc(u.phone || u.email || "")}</option>`).join("")}</select><button class="primary-button" type="submit">إسناد دور المشرفة</button></form>
+        </section>
+        ${supervisors.map((s) => {
+          const mine = assignments.filter((a) => Number(a.supervisor_user_id) === Number(s.id));
+          return `<section class="content-card fc-section" data-supervisor="${s.id}">
+            <div class="section-heading"><div><span class="eyebrow">مشرفة</span><h3>${esc(s.full_name)}</h3><p>${esc(s.phone || "")} · ${esc(s.email || "")} · ${mine.length} إسناد نشط</p></div><button class="secondary-button" type="button" data-sup-revoke="${s.id}">إيقاف الدور</button></div>
+            <div class="dash-list">${mine.map((a) => `<div class="dash-row"><div><strong>${a.circle_id ? `حلقة: ${esc(a.circle_name || `#${a.circle_id}`)}` : `معلمة: ${esc(a.teacher_name || `#${a.teacher_id}`)}`}</strong><small>${a.teacher_name && a.circle_id ? `المعلمة: ${esc(a.teacher_name)} · ` : ""}أسندها: ${esc(a.assigned_by_name || "الإدارة")}</small></div><button class="secondary-button" type="button" data-sup-unassign="${a.id}">إلغاء</button></div>`).join("") || `<p class="muted">لا توجد إسنادات بعد.</p>`}</div>
+            <div class="fc-forms" style="margin-top:12px">
+              <div class="fc-form"><h4>إسناد حلقة</h4><select data-sup-circle-select="${s.id}">${circles.map((c) => `<option value="${c.id}">${esc(c.name)}${c.teacher_name ? ` — ${esc(c.teacher_name)}` : ""}</option>`).join("")}</select><button class="primary-button" type="button" data-sup-assign-circle="${s.id}">إسناد الحلقة</button></div>
+              <div class="fc-form"><h4>إسناد معلمة</h4><select data-sup-teacher-select="${s.id}">${teachers.map((t) => `<option value="${t.id}">${esc(t.full_name)}${t.specialization ? ` — ${esc(t.specialization)}` : ""}</option>`).join("")}</select><button class="primary-button" type="button" data-sup-assign-teacher="${s.id}">إسناد المعلمة</button></div>
+            </div>
+          </section>`;
+        }).join("") || `<div class="empty-state"><h3>لا توجد مشرفات بعد</h3><p>ابدئي بإسناد دور المشرفة لمستخدمة من النموذج أعلاه.</p></div>`}
+      `;
+      const msg = content.querySelector("#sup-admin-msg");
+      const run = async (fn) => { try { await fn(); await this.renderSupervisionModule(title); } catch (error) { if (msg) msg.innerHTML = `<div class="aw-notice">${esc(error?.message || "تعذرت العملية")}</div>`; } };
+      content.querySelector("#sup-grant-form")?.addEventListener("submit", (e) => { e.preventDefault(); run(() => this.apiPost("/api/supervisor", { action: "grant-role", user_id: Number(content.querySelector("#sup-grant-user").value) })); });
+      content.querySelectorAll("[data-sup-revoke]").forEach((b) => b.addEventListener("click", () => run(() => this.apiPost("/api/supervisor", { action: "revoke-role", user_id: Number(b.dataset.supRevoke) }))));
+      content.querySelectorAll("[data-sup-unassign]").forEach((b) => b.addEventListener("click", () => run(() => this.apiPost("/api/supervisor", { action: "unassign", id: Number(b.dataset.supUnassign) }))));
+      content.querySelectorAll("[data-sup-assign-circle]").forEach((b) => b.addEventListener("click", () => { const id = b.dataset.supAssignCircle; run(() => this.apiPost("/api/supervisor", { action: "assign-circle", supervisor_user_id: Number(id), circle_id: Number(content.querySelector(`[data-sup-circle-select="${id}"]`).value) })); }));
+      content.querySelectorAll("[data-sup-assign-teacher]").forEach((b) => b.addEventListener("click", () => { const id = b.dataset.supAssignTeacher; run(() => this.apiPost("/api/supervisor", { action: "assign-teacher", supervisor_user_id: Number(id), teacher_id: Number(content.querySelector(`[data-sup-teacher-select="${id}"]`).value) })); }));
+      return;
+    }
+    let data, plans, report, activity;
+    try {
+      [data, plans, report, activity] = await Promise.all([
+        this.apiGet("/api/supervisor"),
+        this.apiGet("/api/supervisor?action=plans"),
+        this.apiGet("/api/supervisor?action=reports&period=month"),
+        this.apiGet("/api/supervisor?action=activity"),
+      ]);
+    } catch (error) {
+      content.innerHTML = `<div class="empty-state"><h3>تعذر تحميل لوحة الإشراف</h3><p>${esc(error?.message || "")}</p></div>`;
+      return;
+    }
+    const summary = data?.summary || {};
+    const circles = data?.circles || [];
+    const teachers = data?.teachers || [];
+    const students = data?.students || [];
+    const excuses = data?.excuses || [];
+    const notices = data?.notices || [];
+    const teacherAttendance = data?.teacher_attendance || [];
+    const rep = report?.report || {};
+    const rStudents = rep.students || {};
+    const rTeachers = rep.teachers || {};
+    const rExcuses = rep.excuses || {};
+    const pendingExcuses = excuses.filter((e) => e.status === "pending");
+    content.innerHTML = `
+      <section class="fc-hero"><div><span class="eyebrow">المشرفة · ${esc(data?.today || "")}</span><h3>${esc(title)}</h3><p>متابعة الحلقات والمعلمات المسندة والطالبات والأعذار والخطط والأوراد. لا صلاحيات مالية أو أسعار أو إعدادات أو حذف.</p></div><div class="fc-hero-badge">${Number(summary.circles || 0)} حلقة · ${Number(summary.teachers || 0)} معلمة</div></section>
+      <div id="sup-msg"></div>
+      <div class="fc-grid">
+        <article class="fc-card"><span>الحلقات المسندة</span><strong>${Number(summary.circles || 0)}</strong><small>${Number(summary.sessions_completed || 0)} حصة مكتملة</small></article>
+        <article class="fc-card"><span>المعلمات المسندات</span><strong>${Number(summary.teachers || 0)}</strong><small>متابعة الحضور والتسميع</small></article>
+        <article class="fc-card"><span>الطالبات</span><strong>${Number(summary.students || 0)}</strong><small>${Number(summary.recitations || 0)} تسميع · ${Number(summary.attendance_warnings || 0)} تنبيه غياب</small></article>
+        <article class="fc-card"><span>أعذار قيد المراجعة</span><strong>${Number(summary.pending_excuses || 0)}</strong><small>${Number(summary.escalated_excuses || 0)} مرفوعة للإدارة</small></article>
+      </div>
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">الحلقات</span><h3>الحلقات المسندة إليّ</h3></div></div>
+        <div class="fc-cards">${circles.map((c) => `<article class="fc-mini-card"><strong>${esc(c.name)}</strong><small>${esc(c.teacher_name || "بدون معلمة")} · ${esc(c.circle_type || "")} · ${Number(c.students_count || 0)} طالبة</small><span class="status-pill gold">${Number(c.sessions_completed || 0)}/${Number(c.sessions_total || 0)} حصة</span></article>`).join("") || `<p class="muted">لا توجد حلقات مسندة.</p>`}</div>
+      </section>
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">المعلمات</span><h3>حضور المعلمات والتسميع والخطط</h3><p>سجّلي حضور المعلمة المسندة وتابعي انتظام التسميع.</p></div></div>
+        <div class="fc-forms" style="margin-bottom:12px">
+          <form id="sup-attendance-form" class="fc-form"><h4>تسجيل حضور معلمة</h4><select id="sup-att-teacher" required>${teachers.map((t) => `<option value="${t.id}">${esc(t.full_name)}</option>`).join("")}</select><input id="sup-att-date" type="date" value="${esc(data?.today || "")}"><select id="sup-att-status"><option value="present">حاضرة</option><option value="absent">غائبة</option><option value="late">متأخرة</option><option value="excused">بعذر</option></select><input id="sup-att-note" placeholder="ملاحظة"><button class="primary-button" type="submit">حفظ الحضور</button></form>
+        </div>
+        <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>المعلمة</th><th>الحلقات</th><th>الحصص المكتملة</th><th>التسميعات</th><th>آخر تسميع</th><th>حضور / غياب</th><th>إجازات معلقة</th></tr></thead><tbody>${teachers.map((t) => `<tr><td><strong>${esc(t.full_name)}</strong><br><small class="muted">${esc(t.specialization || "")}</small></td><td>${Number(t.circles_count || 0)}</td><td>${Number(t.sessions_completed || 0)}/${Number(t.sessions_total || 0)}</td><td>${Number(t.recitations_count || 0)}</td><td>${esc(t.last_recitation_date || "—")}</td><td>${Number(t.attendance_present || 0)} / ${Number(t.attendance_absent || 0)}</td><td>${Number(t.pending_leaves || 0)}</td></tr>`).join("") || `<tr><td colspan="7"><p class="muted">لا توجد معلمات مسندات.</p></td></tr>`}</tbody></table></div>
+        <div class="dash-list" style="margin-top:10px">${teacherAttendance.slice(0, 12).map((a) => `<div class="dash-row"><div><strong>${esc(a.teacher_name)} — ${esc(String(a.attendance_date || ""))}</strong><small>${esc(a.note || "")} · سجلتها: ${esc(a.recorded_by_name || "")}</small></div><span class="status-pill ${a.status === "present" ? "gold" : a.status === "absent" ? "danger" : ""}">${esc(this.statusLabel(a.status))}</span></div>`).join("")}</div>
+      </section>
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">الطالبات</span><h3>الحضور والتقدم والتعثر</h3><p>نسبة الحضور، التسميع، الاختبارات، إنجاز المنهج، التنبيهات والأعذار.</p></div></div>
+        <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>الطالبة</th><th>الحضور</th><th>غياب</th><th>تنبيهات</th><th>التسميع</th><th>متوسط التسميع</th><th>الاختبارات</th><th>متوسط الاختبار</th><th>منهج مكتمل</th><th>خطط / أوراد</th><th>أعذار معلقة</th></tr></thead><tbody>${students.map((st) => { const pct = Number(st.attendance_total || 0) ? Math.round((Number(st.attendance_present || 0) / Number(st.attendance_total)) * 100) : null; const struggling = (Number(st.attendance_absent || 0) >= 3 || Number(st.warnings_count || 0) > 0 || (pct != null && pct < 70)); return `<tr><td><strong>${esc(st.full_name)}</strong>${struggling ? ` <span class="status-pill danger">تحتاج متابعة</span>` : ""}<br><small class="muted">${esc(st.student_code || "")}</small></td><td>${pct == null ? "—" : `${pct}%`}</td><td>${Number(st.attendance_absent || 0)}</td><td>${Number(st.warnings_count || 0)}</td><td>${Number(st.recitations_count || 0)}</td><td>${Number(st.recitation_avg || 0).toFixed(1)}</td><td>${Number(st.exams_count || 0)}</td><td>${Number(st.exam_avg || 0).toFixed(1)}</td><td>${Number(st.curriculum_completed || 0)}</td><td>${Number(st.plans_count || 0)} / ${Number(st.wirds_count || 0)}</td><td>${Number(st.pending_excuses || 0)}</td></tr>`; }).join("") || `<tr><td colspan="11"><p class="muted">لا توجد طالبات في الحلقات المسندة.</p></td></tr>`}</tbody></table></div>
+      </section>
+      <div class="fc-two">
+        <section class="content-card fc-section">
+          <div class="section-heading"><div><span class="eyebrow">الأعذار</span><h3>مراجعة أعذار الطالبات</h3><p>اعتماد أو رفض أو رفع للإدارة مع تسجيل العملية في سجل التدقيق.</p></div></div>
+          <div class="dash-list">${pendingExcuses.map((e) => `<div class="dash-row"><div><strong>${esc(e.student_name || "")} — ${esc(String(e.session_date || ""))}</strong><small>${esc(e.reason || e.note || "")} · ${esc(e.circle_name || "")}${e.escalated_at ? " · مرفوع للإدارة" : ""}</small></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="primary-button" type="button" data-sup-excuse="${e.id}" data-sup-decision="approved">اعتماد</button><button class="secondary-button" type="button" data-sup-excuse="${e.id}" data-sup-decision="rejected">رفض</button><button class="secondary-button" type="button" data-sup-escalate="${e.id}">رفع للإدارة</button></div></div>`).join("") || `<p class="muted">لا توجد أعذار معلقة.</p>`}</div>
+          <div class="dash-list" style="margin-top:8px">${excuses.filter((e) => e.status !== "pending").slice(0, 8).map((e) => `<div class="dash-row"><div><strong>${esc(e.student_name || "")} — ${esc(String(e.session_date || ""))}</strong><small>${esc(e.circle_name || "")} · راجعتها: ${esc(e.reviewed_by_name || "")}</small></div><span class="status-pill ${e.status === "approved" ? "gold" : ""}">${e.status === "approved" ? "معتمد" : "مرفوض"}</span></div>`).join("")}</div>
+        </section>
+        <section class="content-card fc-section">
+          <div class="section-heading"><div><span class="eyebrow">التواصل</span><h3>ملاحظات وتنبيهات وإعلانات</h3><p>إرسال ملاحظة أو تنبيه للمعلمة، أو إعلان لحلقة مسندة (إشعار داخل النظام).</p></div></div>
+          <form id="sup-notice-form" class="fc-form"><select id="sup-notice-target-type"><option value="teacher">معلمة</option><option value="circle">حلقة</option></select><select id="sup-notice-target">${teachers.map((t) => `<option value="t:${t.id}">${esc(t.full_name)}</option>`).join("")}${circles.map((c) => `<option value="c:${c.id}">حلقة: ${esc(c.name)}</option>`).join("")}</select><select id="sup-notice-type"><option value="note">ملاحظة</option><option value="alert">تنبيه</option><option value="announcement">إعلان</option></select><input id="sup-notice-title" placeholder="العنوان (اختياري)"><textarea id="sup-notice-message" rows="2" placeholder="نص الرسالة" required></textarea><button class="primary-button" type="submit">إرسال</button></form>
+          <div class="dash-list" style="margin-top:10px">${notices.slice(0, 12).map((n) => `<div class="dash-row"><div><strong>${esc(n.title)}</strong><small>${esc(n.message)} · ${n.target_type === "circle" ? "حلقة" : "معلمة"} #${esc(n.target_id)} · ${esc(String(n.created_at || ""))}</small></div><span class="status-pill ${n.notice_type === "alert" ? "danger" : "gold"}">${n.notice_type === "announcement" ? "إعلان" : n.notice_type === "alert" ? "تنبيه" : "ملاحظة"}</span></div>`).join("") || `<p class="muted">لا توجد رسائل مرسلة بعد.</p>`}</div>
+        </section>
+      </div>
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">الخطط والأوراد</span><h3>خطط المعلمات والأوراد والتسميع</h3></div></div>
+        <div class="fc-two">
+          <div><h4>خطط التعلم (${(plans?.plans || []).length})</h4><div class="dash-list">${(plans?.plans || []).slice(0, 10).map((p) => `<div class="dash-row"><div><strong>${esc(p.student_name || "")}</strong><small>${esc(p.title || p.plan_title || p.description || "")} · ${esc(this.statusLabel(p.status || ""))}</small></div></div>`).join("") || `<p class="muted">لا توجد خطط.</p>`}</div></div>
+          <div><h4>الأوراد (${(plans?.wirds || []).length})</h4><div class="dash-list">${(plans?.wirds || []).slice(0, 10).map((w) => `<div class="dash-row"><div><strong>${esc(w.student_name || (w.circle_name ? `حلقة ${w.circle_name}` : ""))}</strong><small>${esc(w.title || w.description || w.amount_label || "")} · ${esc(String(w.status || ""))}</small></div></div>`).join("") || `<p class="muted">لا توجد أوراد.</p>`}</div></div>
+        </div>
+      </section>
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">تقرير دوري</span><h3>تقرير الإشراف الشهري</h3><p>${esc(rep.range?.label || "")} · النطاق: ${Number(rep.scope?.circles || 0)} حلقة · ${Number(rep.scope?.teachers || 0)} معلمة · ${Number(rep.scope?.students || 0)} طالبة</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="secondary-button" href="/api/supervisor?action=reports&period=month&format=csv" target="_blank">تصدير CSV</a><button class="secondary-button" type="button" onclick="window.print()">طباعة / PDF</button></div></div>
+        <div class="fc-grid">
+          <article class="fc-card"><span>نسبة حضور الطالبات</span><strong>${rStudents.attendance_percent == null ? "—" : `${rStudents.attendance_percent}%`}</strong><small>${Number(rStudents.attendance_present || 0)} حضور · ${Number(rStudents.attendance_absent || 0)} غياب</small></article>
+          <article class="fc-card"><span>التسميعات</span><strong>${Number(rStudents.recitations_count || 0)}</strong><small>متوسط ${rStudents.recitation_average ?? "—"}</small></article>
+          <article class="fc-card"><span>الاختبارات</span><strong>${Number(rStudents.exams_count || 0)}</strong><small>متوسط ${rStudents.exam_average ?? "—"} · ناجحة ${Number(rStudents.exams_passed || 0)}</small></article>
+          <article class="fc-card"><span>الأعذار</span><strong>${Number(rExcuses.total || 0)}</strong><small>معلقة ${Number(rExcuses.pending || 0)} · معتمدة ${Number(rExcuses.approved || 0)} · مرفوعة ${Number(rExcuses.escalated || 0)}</small></article>
+          <article class="fc-card"><span>حضور المعلمات</span><strong>${Number(rTeachers.attendance_present || 0)} / ${Number(rTeachers.attendance_total || 0)}</strong><small>غياب ${Number(rTeachers.attendance_absent || 0)} · تأخير ${Number(rTeachers.attendance_late || 0)}</small></article>
+          <article class="fc-card"><span>حصص مكتملة</span><strong>${Number(rTeachers.sessions_completed || 0)} / ${Number(rTeachers.sessions_total || 0)}</strong><small>في الفترة</small></article>
+        </div>
+      </section>
+      <section class="content-card fc-section">
+        <div class="section-heading"><div><span class="eyebrow">سجل التدقيق</span><h3>عملياتي المسجلة</h3></div></div>
+        <div class="dash-list">${(activity?.activity || []).slice(0, 15).map((a) => `<div class="dash-row"><div><strong>${esc(a.action)}</strong><small>${esc(a.entity_type || "")} #${esc(a.entity_id || "")} · ${esc(String(a.created_at || ""))}</small></div></div>`).join("") || `<p class="muted">لا توجد عمليات مسجلة بعد.</p>`}</div>
+      </section>
+    `;
+    const msg = content.querySelector("#sup-msg");
+    const run = async (fn) => { try { await fn(); await this.renderSupervisionModule(title); } catch (error) { if (msg) msg.innerHTML = `<div class="aw-notice">${esc(error?.message || "تعذرت العملية")}</div>`; else window.alert(error?.message || "تعذرت العملية"); } };
+    content.querySelectorAll("[data-sup-excuse]").forEach((b) => b.addEventListener("click", () => run(() => this.apiPatch("/api/attendance-excuses", { id: Number(b.dataset.supExcuse), status: b.dataset.supDecision }))));
+    content.querySelectorAll("[data-sup-escalate]").forEach((b) => b.addEventListener("click", () => run(() => this.apiPost("/api/supervisor", { action: "escalate-excuse", excuse_id: Number(b.dataset.supEscalate) }))));
+    content.querySelector("#sup-attendance-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      run(() => this.apiPost("/api/supervisor", { action: "teacher-attendance", teacher_id: Number(content.querySelector("#sup-att-teacher").value), attendance_date: content.querySelector("#sup-att-date").value || undefined, status: content.querySelector("#sup-att-status").value, note: content.querySelector("#sup-att-note").value }));
+    });
+    const noticeTypeSel = content.querySelector("#sup-notice-target-type");
+    const noticeTargetSel = content.querySelector("#sup-notice-target");
+    const refreshNoticeTargets = () => {
+      const type = noticeTypeSel?.value;
+      if (!noticeTargetSel) return;
+      noticeTargetSel.innerHTML = type === "circle"
+        ? circles.map((c) => `<option value="c:${c.id}">حلقة: ${esc(c.name)}</option>`).join("")
+        : teachers.map((t) => `<option value="t:${t.id}">${esc(t.full_name)}</option>`).join("");
+    };
+    noticeTypeSel?.addEventListener("change", refreshNoticeTargets);
+    refreshNoticeTargets();
+    content.querySelector("#sup-notice-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const value = String(noticeTargetSel?.value || "");
+      const targetType = value.startsWith("c:") ? "circle" : "teacher";
+      const targetId = Number(value.slice(2));
+      run(() => this.apiPost("/api/supervisor", { action: "notice", target_type: targetType, target_id: targetId, notice_type: content.querySelector("#sup-notice-type").value, title: content.querySelector("#sup-notice-title").value, message: content.querySelector("#sup-notice-message").value }));
     });
   }
 
@@ -3944,6 +4285,10 @@ export class App {
         <div class="dash-list">${(needs.students_without_buddy || []).map((row) => `<div class="dash-row"><strong>${this.escape(row.full_name)}</strong></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
         <h4 style="margin-top:12px;">طلبات تنتظر أكثر من ٤٨ ساعة (${(needs.pending_applications || []).length})</h4>
         <div class="dash-list">${(needs.pending_applications || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.full_name)}</strong><small>${this.escape(String(row.created_at || ""))}</small></div><span class="status-pill">${row.hours_waiting} ساعة</span></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+        <h4 style="margin-top:12px;">فواتير متأخرة (${(needs.overdue_invoices || []).length})</h4>
+        <div class="dash-list">${(needs.overdue_invoices || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.student_name || "")} — ${this.escape(row.invoice_number || "")}</strong><small>${this.escape(String(row.due_at || ""))}</small></div><span class="status-pill danger">${Number(row.net_amount || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
+        <h4 style="margin-top:12px;">تنبيهات اشتراكات مقدم (${(needs.prepaid_alerts || []).length})</h4>
+        <div class="dash-list">${(needs.prepaid_alerts || []).map((row) => `<div class="dash-row"><div><strong>${this.escape(row.student_name || "")}</strong><small>${this.escape(row.kind === "renewal" ? `تجديد قريب · ${row.ends_on || ""}` : "متبقي منخفض")}</small></div><span class="status-pill danger">${Number(row.remaining_amount || 0).toFixed(2)}</span></div>`).join("") || `<p class="muted">لا شيء.</p>`}</div>
       </section>`;
   }
 
@@ -18000,7 +18345,7 @@ export class App {
 
   isStaff() {
     return this.myRoles().some((role) =>
-      ["admin", "supervisor", "owner"].includes(role)
+      ["admin", "owner"].includes(role)
     );
   }
 
@@ -18064,7 +18409,7 @@ export class App {
         guardian: "ولي أمر",
         teacher: "معلمة",
         admin: "إدارة",
-        supervisor: "إدارة",
+        supervisor: "مشرفة",
         owner: "مالكة الأكاديمية",
         sponsor: "كافلة",
       }[role] || "عضوة"
@@ -18103,15 +18448,18 @@ export class App {
       ["circle-room", "غرفة الحلقة", "الحصة المباشرة", true],
       ["teacher-assistant", "مساعد المعلمة", "تحضير وتقارير", staff || this.hasRole("teacher")],
       ["streak", "سلسلة الإنجاز", "الورد والتسميع", true],
-      ["wallet", "المحفظة والرسوم", "الرصيد والأسعار", true],
-      ["referrals", "الإحالات", "كود الخصم والمكافأة", true],
+      ["wallet", "المحفظة والرسوم", "الرصيد والأسعار", staff || this.hasRole("student") || this.hasRole("guardian")],
+      ["finance-center", "المركز المالي", "الفواتير والخصومات والكفالات والتقارير", staff || this.hasRole("student") || this.hasRole("guardian")],
+      ["sponsor-impact", "أثر الكفالة", "تقدم المكفولة فقط", staff || this.hasRole("sponsor")],
+      ["supervision", "الإشراف", "متابعة الحلقات والمعلمات المسندة", staff || this.hasRole("supervisor")],
+      ["referrals", "الإحالات", "كود الخصم والمكافأة", staff || this.hasRole("student") || this.hasRole("guardian")],
       ["certificates", "الشهادات", "شهادات الإتمام والتحقق", true],
       ["student-report", "تقرير طالبة", "ملف شامل وPDF", staff || this.hasRole("student") || this.hasRole("guardian") || this.hasRole("sponsor")],
       ["teacher-report", "تقرير المعلمات", "الالتزام والمستحقات", staff],
       ["admin-insights", "لوحة الإدارة", "اليوم ويحتاج تصرفًا", staff],
       ["buddy-recitation", "التسميع مع الرفيقة", "تم أو لم يتم", true],
       ["weekly-recitation", "السرد الأسبوعي", "سرد المحفوظ", true],
-      ["payments", "المالية", "المدفوعات والاشتراكات", true],
+      ["payments", "المالية", "المدفوعات والاشتراكات", staff],
       ["finance", "الإيرادات والمصروفات", "الملخص المالي والمصروفات", staff],
       ["audit", "سجل العمليات", "العمليات الإدارية الحساسة", staff],
       ["packages", "الباقات", "إدارة الباقات والأسعار", staff],
@@ -18132,13 +18480,35 @@ export class App {
     const sponsorPages = new Set([
       "dashboard",
       "student-report",
+      "sponsor-impact",
       "notifications",
       "documents",
       "certificates",
     ]);
 
+    const activeRole = this.user?.active_role || this.user?.role;
+    const supervisorOnly = activeRole === "supervisor" && !staff;
+    const supervisorPages = new Set([
+      "dashboard",
+      "supervision",
+      "students",
+      "teachers",
+      "circles",
+      "timetable",
+      "attendance",
+      "attendance-excuses",
+      "quran",
+      "weekly-recitation",
+      "recitations",
+      "exams",
+      "curriculum",
+      "student-report",
+      "notifications",
+      "documents",
+    ]);
+
     return items
-      .filter((item) => item[3] && (!sponsorOnly || sponsorPages.has(item[0])))
+      .filter((item) => item[3] && (!sponsorOnly || sponsorPages.has(item[0])) && (!supervisorOnly || supervisorPages.has(item[0])))
       .map((item) => this.nav(item[0], item[1], item[2]))
       .join("");
   }
@@ -19105,6 +19475,22 @@ export class App {
       `${Number(value || 0).toLocaleString("ar-EG")} ${currency}`;
 
     const blocks = [];
+
+    if (data.supervisor && (this.user?.active_role || this.user?.role) === "supervisor") {
+      const sup = data.supervisor;
+      const sum = sup.summary || {};
+      blocks.push(`
+        <section class="fc-hero"><div><span class="eyebrow">لوحة المشرفة</span><h3>متابعة الحلقات والمعلمات المسندة</h3><p>${sup.circles?.length || 0} حلقة · ${sup.teachers?.length || 0} معلمة · ${sup.students?.length || 0} طالبة · ${Number(sum.pending_excuses || 0)} عذر معلق</p></div><div class="hero-actions"><button type="button" data-page-action="supervision">فتح لوحة الإشراف</button></div></section>
+        <section class="statistics-grid">
+          ${this.stat("◎", "الحلقات المسندة", sum.circles ?? 0, "متابعة الحضور والتسميع")}
+          ${this.stat("◉", "المعلمات المسندات", sum.teachers ?? 0, "حضور وانتظام")}
+          ${this.stat("▤", "الطالبات", sum.students ?? 0, "في الحلقات المسندة")}
+          ${this.stat("!", "أعذار معلقة", sum.pending_excuses ?? 0, `${sum.escalated_excuses ?? 0} مرفوع للإدارة`)}
+          ${this.stat("◷", "حصص مكتملة", sum.sessions_completed ?? 0, "في الحلقات المسندة")}
+          ${this.stat("★", "تسميعات", sum.recitations ?? 0, "سجل الطالبات")}
+        </section>
+      `);
+    }
 
     if (this.isStaff() && data.counts) {
       const counts = data.counts;

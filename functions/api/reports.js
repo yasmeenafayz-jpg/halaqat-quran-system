@@ -21,6 +21,8 @@ import {
   scopeAllowsTeacher,
 } from "./_scope.js";
 
+import { walletAlerts } from "./_finance.js";
+
 function errorResponse(code, status = 400) {
   return json({ success: false, error: code }, status);
 }
@@ -639,6 +641,25 @@ async function insightsReport(db) {
     `)
     .all();
 
+  const overdueInvoices = await db
+    .prepare(`
+      SELECT i.id, i.invoice_number, i.student_id, i.net_amount, i.currency,
+             i.due_at, i.status, s.full_name AS student_name
+      FROM invoices i LEFT JOIN students s ON s.id = i.student_id
+      WHERE i.status IN ('due', 'overdue')
+        AND i.due_at IS NOT NULL AND date(i.due_at) < ?1
+      ORDER BY i.due_at ASC LIMIT 20
+    `)
+    .bind(today)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const financeAlerts = await walletAlerts(db, null).catch(() => ({
+    low_balance: [],
+    prepaid_low: [],
+    prepaid_renewal: [],
+  }));
+
   return {
     today,
     today_sessions: Number(todaySessions?.total || 0),
@@ -652,6 +673,10 @@ async function insightsReport(db) {
       circles_without_teacher: circlesWithoutTeacher?.results || [],
       students_without_buddy: studentsWithoutBuddy?.results || [],
       pending_applications: pendingApplications?.results || [],
+      overdue_invoices: overdueInvoices?.results || [],
+      prepaid_renewal: financeAlerts.prepaid_renewal || [],
+      prepaid_low: financeAlerts.prepaid_low || [],
+      low_balance_alerts: financeAlerts.low_balance || [],
     },
   };
 }

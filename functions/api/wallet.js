@@ -37,6 +37,20 @@ import {
   PRICE_NOT_SET_MESSAGE,
 } from "./_billing.js";
 
+import {
+  createInvoice,
+  applyStudentDiscount,
+  activeDiscounts,
+  walletAlerts,
+  money as roundMoney,
+  todayCairo,
+  addDays,
+} from "./_finance.js";
+
+function financeRole(user) {
+  return user?.active_role || user?.role || "";
+}
+
 function errorResponse(code, status = 400) {
   return json({ success: false, error: code }, status);
 }
@@ -50,6 +64,8 @@ async function pricingPayload(db) {
   const subscription = await settingPrice(db, "fee.subscription_amount");
   const hour = await settingPrice(db, "fee.individual_hour");
   const threshold = await settingNumber(db, "fee.low_balance_threshold", 0);
+  const siblingDiscount = await settingNumber(db, "discount.sibling_percentage", 0);
+  const renewalDays = await settingNumber(db, "fee.prepaid_renewal_days", 7);
 
   const rates = await db
     .prepare(`
@@ -103,6 +119,8 @@ async function pricingPayload(db) {
     subscription_amount: subscription,
     individual_hour: hour,
     low_balance_threshold: threshold,
+    sibling_discount_percentage: siblingDiscount,
+    prepaid_renewal_days: renewalDays,
     teacher_rates: (rates?.results || []).map((row) => ({
       ...row,
       hour_rate: Number(row.hour_rate) > 0 ? Number(row.hour_rate) : null,
@@ -137,8 +155,9 @@ async function walletPayload(db, studentId) {
 
   const transactions = await db
     .prepare(`
-      SELECT tx.id, tx.tx_type, tx.amount, tx.balance_after, tx.reason,
-             tx.reference, tx.created_at, u.full_name AS created_by_name
+      SELECT tx.id, tx.tx_type, tx.amount, tx.balance_after, tx.balance_before,
+             tx.payment_method, tx.proof_file_id, tx.proof_reference, tx.invoice_id,
+             tx.reason, tx.reference, tx.created_at, u.full_name AS created_by_name
       FROM wallet_transactions tx
       LEFT JOIN users u ON u.id = tx.created_by
       WHERE tx.student_id = ?1
@@ -151,15 +170,30 @@ async function walletPayload(db, studentId) {
   const prepaid = await db
     .prepare(`
       SELECT ps.id, ps.amount, ps.starts_on, ps.ends_on, ps.status,
-             p.name AS package_name
+             ps.coverage_type, ps.curriculum_id, ps.remaining_amount,
+             ps.payment_method, ps.proof_file_id, ps.invoice_id, ps.updated_at,
+             p.name AS package_name, cu.title AS curriculum_name
       FROM prepaid_subscriptions ps
       LEFT JOIN packages p ON p.id = ps.package_id
+      LEFT JOIN curricula cu ON cu.id = ps.curriculum_id
       WHERE ps.student_id = ?1
       ORDER BY ps.created_at DESC
       LIMIT 20
     `)
     .bind(studentId)
-    .all();
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const invoices = await db
+    .prepare(`
+      SELECT id, invoice_number, document_type, kind, amount, discount_amount,
+             net_amount, currency, status, description, due_at, paid_at, created_at
+      FROM invoices WHERE student_id = ?1
+      ORDER BY created_at DESC, id DESC LIMIT 30
+    `)
+    .bind(studentId)
+    .all()
+    .catch(() => ({ results: [] }));
 
   const circle = await db
     .prepare(`
@@ -191,8 +225,17 @@ async function walletPayload(db, studentId) {
     circle: circle || null,
     hour_rate: rate === null ? null : money(rate),
     subscription_amount: await settingPrice(db, "fee.subscription_amount"),
-    transactions: transactions?.results || [],
+    transactions: (transactions?.results || []).map((tx) => ({
+      ...tx,
+      balance_before:
+        tx.balance_before === null || tx.balance_before === undefined
+          ? money(Number(tx.balance_after || 0) - Number(tx.amount || 0))
+          : money(tx.balance_before),
+    })),
     prepaid: prepaid?.results || [],
+    discounts: await activeDiscounts(db, studentId),
+    alerts: await walletAlerts(db, studentId),
+    invoices: invoices?.results || [],
   };
 }
 
@@ -202,6 +245,9 @@ export async function onRequestGet({ request, env }) {
   if (!auth.ok) return auth.response;
 
   const db = env.DB;
+  if (["teacher", "sponsor", "supervisor"].includes(financeRole(auth.user))) {
+    return errorResponse("FORBIDDEN", 403);
+  }
   const url = new URL(request.url);
 
   if (url.searchParams.get("action") === "pricing") {
@@ -250,14 +296,10 @@ export async function onRequestGet({ request, env }) {
       pricing: await pricingPayload(db),
       low_balance_threshold: await settingNumber(db, "fee.low_balance_threshold", 0),
     });
-  } else if (scope.studentIds.length === 1) {
+  } else if (scope.studentIds.length >= 1) {
     studentId = scope.studentIds[0];
   } else {
-    return json({
-      success: true,
-      students: scope.studentIds,
-      wallet: null,
-    });
+    return errorResponse("FORBIDDEN", 403);
   }
 
   const payload = await walletPayload(db, studentId);
@@ -275,6 +317,10 @@ export async function onRequestPost({ request, env }) {
   const db = env.DB;
   const body = await request.json().catch(() => ({}));
   const action = String(body.action || "").trim();
+
+  if (["teacher", "sponsor", "supervisor"].includes(financeRole(auth.user))) {
+    return errorResponse("FORBIDDEN", 403);
+  }
 
   if (action === "pricing") {
     if (!isPriceAdmin(auth.user)) return errorResponse("FORBIDDEN", 403);
@@ -339,6 +385,8 @@ export async function onRequestPost({ request, env }) {
       await saveSetting("fee.subscription_amount", "سعر الاشتراك المقدم", body.subscription_amount, false);
       await saveSetting("fee.individual_hour", "سعر ساعة الحلقة الفردية", body.individual_hour, false);
       await saveSetting("fee.low_balance_threshold", "حد تنبيه الرصيد المنخفض", body.low_balance_threshold, true);
+      await saveSetting("discount.sibling_percentage", "نسبة خصم الإخوة", body.sibling_discount_percentage, true);
+      await saveSetting("fee.prepaid_renewal_days", "أيام التنبيه قبل تجديد الاشتراك المقدم", body.prepaid_renewal_days, true);
 
       const rates = Array.isArray(body.teacher_rates) ? body.teacher_rates : [];
 
@@ -501,6 +549,25 @@ export async function onRequestPost({ request, env }) {
       String(body.reason || "").slice(0, 300) ||
       (action === "deposit" ? "إيداع رصيد" : "خصم يدوي");
 
+    const method = String(body.method || body.payment_method || "cash").trim().toLowerCase();
+    const allowedMethods = ["cash", "bank_transfer", "mobile_wallet", "card", "online", "other"];
+    if (!allowedMethods.includes(method)) return errorResponse("INVALID_PAYMENT_METHOD");
+    const proofFileId = Number(body.proof_file_id) > 0 ? Number(body.proof_file_id) : null;
+    const proofReference = body.proof_reference ? String(body.proof_reference).slice(0, 200) : null;
+
+    if (action === "deposit") {
+      if (["bank_transfer", "mobile_wallet"].includes(method) && !proofFileId && !proofReference) {
+        return errorResponse("PROOF_REQUIRED");
+      }
+      if (proofFileId) {
+        const doc = await db
+          .prepare(`SELECT id FROM documents WHERE id = ?1 LIMIT 1`)
+          .bind(proofFileId)
+          .first();
+        if (!doc) return errorResponse("PROOF_FILE_NOT_FOUND");
+      }
+    }
+
     try {
       const result = await moveWallet(db, {
         studentId,
@@ -509,24 +576,72 @@ export async function onRequestPost({ request, env }) {
         reason,
         reference: body.reference ? String(body.reference).slice(0, 120) : null,
         createdBy: auth.user.id,
+        paymentMethod: action === "deposit" ? method : null,
+        proofFileId,
+        proofReference,
       });
 
-      if (action === "deposit" && body.package_id) {
+      let invoice = null;
+      let prepaidId = null;
+
+      if (action === "deposit") {
+        const student = await db
+          .prepare(`SELECT full_name FROM students WHERE id = ?1 LIMIT 1`)
+          .bind(studentId)
+          .first();
+
+        if (body.package_id) {
+          const prepaid = await db
+            .prepare(`
+              INSERT INTO prepaid_subscriptions
+                (student_id, package_id, amount, remaining_amount, starts_on, ends_on, status,
+                 coverage_type, payment_method, proof_file_id, created_by, updated_at)
+              VALUES (?1, ?2, ?3, ?3, ?4, ?5, 'active', 'period', ?6, ?7, ?8, CURRENT_TIMESTAMP)
+              RETURNING id
+            `)
+            .bind(
+              studentId,
+              Number(body.package_id),
+              amount,
+              String(body.starts_on || todayCairo()),
+              body.ends_on ? String(body.ends_on) : null,
+              method,
+              proofFileId,
+              auth.user.id
+            )
+            .first();
+          prepaidId = prepaid?.id || null;
+        }
+
+        invoice = await createInvoice(db, {
+          document_type: "receipt",
+          kind: "wallet_deposit",
+          student_id: studentId,
+          student_name: student?.full_name || null,
+          amount,
+          discount_amount: 0,
+          net_amount: amount,
+          status: "paid",
+          paid_at: new Date().toISOString(),
+          description: reason,
+          payment_method: method,
+          proof_file_id: proofFileId,
+          proof_reference: proofReference,
+          wallet_transaction_id: result.transaction?.id || null,
+          prepaid_id: prepaidId,
+          created_by: auth.user.id,
+        });
+
         await db
-          .prepare(`
-            INSERT INTO prepaid_subscriptions
-              (student_id, package_id, amount, starts_on, ends_on, status, created_by)
-            VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6)
-          `)
-          .bind(
-            studentId,
-            Number(body.package_id),
-            amount,
-            String(body.starts_on || new Date().toISOString().slice(0, 10)),
-            body.ends_on ? String(body.ends_on) : null,
-            auth.user.id
-          )
+          .prepare(`UPDATE wallet_transactions SET invoice_id = ?2 WHERE id = ?1`)
+          .bind(result.transaction.id, invoice.id)
           .run();
+        if (prepaidId) {
+          await db
+            .prepare(`UPDATE prepaid_subscriptions SET invoice_id = ?2 WHERE id = ?1`)
+            .bind(prepaidId, invoice.id)
+            .run();
+        }
       }
 
       await writeAudit(env, {
@@ -538,7 +653,7 @@ export async function onRequestPost({ request, env }) {
         request,
       });
 
-      return json({ success: true, ...result }, 201);
+      return json({ success: true, ...result, invoice, prepaid_id: prepaidId }, 201);
     } catch (error) {
       if (error?.message === "INSUFFICIENT_BALANCE") {
         return json(

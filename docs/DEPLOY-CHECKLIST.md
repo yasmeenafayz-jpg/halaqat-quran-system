@@ -12,7 +12,7 @@ npx wrangler d1 migrations list alawabin-db --remote
 ```
 
 المتوقع: شجرة نظيفة، وآخر التزام هو التزام هذه الجولة، وقائمة
-Migrations تُظهر 054–062 بصفتها غير مطبقة.
+Migrations تُظهر 054–065 بصفتها غير مطبقة.
 
 ## 1) نسخة احتياطية (قراءة فقط)
 
@@ -23,7 +23,7 @@ ls -lh backups/
 
 احفظي الملف خارج الخادم. لا تُكملي إن كان الملف فارغًا.
 
-## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060 ثم 061 ثم 062
+## 2) تطبيق Migration 054 ثم 055 ثم 056 ثم 057 ثم 058 ثم 059 ثم 060 ثم 061 ثم 062 ثم 063 ثم 064 ثم 065
 
 ```bash
 npx wrangler d1 migrations apply alawabin-db --remote
@@ -57,6 +57,9 @@ npx wrangler d1 migrations apply alawabin-db --remote
   وجدول `test_questions`، وجداول `curricula` و`curriculum_items`
   و`curriculum_progress` و`curriculum_certificates` و`library_materials`.
   لا حذف ولا تعديل لبيانات قائمة.
+- **063**: جداول وأعمدة إضافية فقط للمرحلة المالية: `invoices` و`discounts` و`sponsorship_renewals`، وأعمدة الرصيد قبل/بعد وطريقة الدفع والإثبات والفاتورة في `wallet_transactions`، وأعمدة الاشتراك المقدم (`coverage_type`، `curriculum_id`، `remaining_amount`، التنبيهات، الدفع والإثبات والفاتورة)، وأعمدة الكفالة والإحالة. لا حذف بيانات.
+- **064**: دور المشرفة: `supervisor_assignments` (إسناد مشرفة ↔ حلقة/معلمة) و`supervisor_notices` و`teacher_attendance`، وأعمدة رفع العذر للإدارة (`escalated_by`، `escalated_at`، `escalation_note`). إضافي فقط.
+- **065**: حصر صلاحيات `supervisor` في `role_permissions` على القراءة المتابعة والإشعارات فقط، وإزالة أي صلاحية مالية أو أسعار أو إعدادات أو إدارة أدوار أو حذف (يستبدل صفوف دور المشرفة القديمة فقط ولا يمس أدوارًا أخرى).
 
 إن ظهر خطأ: توقّفي، لا تعيدي المحاولة، وأرسلي نص الخطأ.
 

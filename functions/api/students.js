@@ -445,7 +445,7 @@ export async function onRequestGet(
 
   const globalScope = hasGlobalScope(authUser);
 
-  if (!globalScope && !["teacher", "student", "guardian"].includes(activeRole)) {
+  if (!globalScope && !["teacher", "student", "guardian", "supervisor"].includes(activeRole)) {
     return error("FORBIDDEN", 403);
   }
 
@@ -478,6 +478,7 @@ export async function onRequestGet(
   const isTeacher = activeRole === "teacher";
   const isStudent = activeRole === "student";
   const isGuardian = activeRole === "guardian";
+  const isSupervisor = activeRole === "supervisor";
 
   try {
     /* =====================================================
@@ -549,10 +550,10 @@ export async function onRequestGet(
       }
 
       if (
-        (isStudent || isGuardian) &&
+        (isStudent || isGuardian || isSupervisor) &&
         !requestScope.studentIds.includes(Number(studentId))
       ) {
-        return error("STUDENT_NOT_FOUND", 404);
+        return error("FORBIDDEN", 403);
       }
 
       const student =
@@ -644,7 +645,7 @@ export async function onRequestGet(
        نطاق الطالبة / ولي الأمر: السجل الخاص فقط
     ----------------------------------------------------- */
 
-    if (isStudent || isGuardian) {
+    if (isStudent || isGuardian || isSupervisor) {
       if (!requestScope.studentIds.length) {
         return json({ ok: true, data: [], count: 0 });
       }

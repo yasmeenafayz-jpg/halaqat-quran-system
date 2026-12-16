@@ -12,7 +12,6 @@
 
 const GLOBAL_ROLES = [
   "admin",
-  "supervisor",
   "owner",
 ];
 
@@ -214,12 +213,14 @@ export async function resolveUserScope(db, user) {
       roles,
       studentIds: [],
       teacherIds: [],
+      circleIds: [],
       userId,
     };
   }
 
   const studentIds = new Set();
   const teacherIds = new Set();
+  const circleIds = new Set();
 
   if (roles.includes("student")) {
     const studentId = await getStudentId(
@@ -263,11 +264,60 @@ export async function resolveUserScope(db, user) {
     }
   }
 
+  if (roles.includes("supervisor")) {
+    const assigned = await db
+      .prepare(`
+        SELECT circle_id, teacher_id FROM supervisor_assignments
+        WHERE supervisor_user_id = ?1 AND status = 'active'
+      `)
+      .bind(Number(user?.id))
+      .all()
+      .catch(() => ({ results: [] }));
+    for (const row of assigned?.results || []) {
+      if (Number(row.circle_id) > 0) circleIds.add(Number(row.circle_id));
+      if (Number(row.teacher_id) > 0) teacherIds.add(Number(row.teacher_id));
+    }
+    if (teacherIds.size) {
+      const rows = await db
+        .prepare(`SELECT id, teacher_id FROM circles WHERE teacher_id IN (${[...teacherIds].map(() => "?").join(",")})`)
+        .bind(...teacherIds)
+        .all()
+        .catch(() => ({ results: [] }));
+      for (const row of rows?.results || []) {
+        if (Number(row.id) > 0) circleIds.add(Number(row.id));
+        if (Number(row.teacher_id) > 0) teacherIds.add(Number(row.teacher_id));
+      }
+    }
+    if (circleIds.size) {
+      const rows = await db
+        .prepare(`SELECT id, teacher_id FROM circles WHERE id IN (${[...circleIds].map(() => "?").join(",")})`)
+        .bind(...circleIds)
+        .all()
+        .catch(() => ({ results: [] }));
+      for (const row of rows?.results || []) {
+        if (Number(row.teacher_id) > 0) teacherIds.add(Number(row.teacher_id));
+      }
+      const students = await db
+        .prepare(`
+          SELECT DISTINCT student_id FROM circle_enrollments
+          WHERE circle_id IN (${[...circleIds].map(() => "?").join(",")})
+            AND status IN ('pending', 'active', 'paused')
+        `)
+        .bind(...circleIds)
+        .all()
+        .catch(() => ({ results: [] }));
+      for (const row of students?.results || []) {
+        if (Number(row.student_id) > 0) studentIds.add(Number(row.student_id));
+      }
+    }
+  }
+
   return {
     all: false,
     roles,
     studentIds: [...studentIds],
     teacherIds: [...teacherIds],
+    circleIds: [...circleIds],
     userId,
   };
 }
@@ -329,6 +379,10 @@ export async function scopeAllowsCircle(
   const scope = await resolveUserScope(db, user);
 
   if (scope.all) {
+    return true;
+  }
+
+  if ((scope.circleIds || []).includes(id)) {
     return true;
   }
 

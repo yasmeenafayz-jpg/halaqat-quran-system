@@ -1540,6 +1540,8 @@ export async function onRequestPost(context) {
       );
     }
 
+    const billingType = data.billing_type === "monthly" || data.billingType === "monthly" ? "monthly" : "one_time";
+    const installmentAmount = Number(data.installment_amount ?? data.installmentAmount);
     const result = await db
       .prepare(`
         INSERT INTO sponsorships (
@@ -1559,6 +1561,8 @@ export async function onRequestPost(context) {
           currency,
           start_date,
           end_date,
+          billing_type,
+          installment_amount,
           status,
           is_anonymous,
           created_by,
@@ -1569,7 +1573,8 @@ export async function onRequestPost(context) {
           ?1, ?2, ?3, ?4, ?5, ?6,
           ?7, ?8, ?9, ?10, ?11,
           0, 0, ?12, ?13, ?14,
-          'pending', ?15, ?16, ?17, ?17
+          ?15, ?16,
+          'pending', ?17, ?18, ?19, ?19
         )
       `)
       .bind(
@@ -1614,6 +1619,10 @@ export async function onRequestPost(context) {
 
         startDate,
         endDate,
+
+        billingType,
+
+        Number.isFinite(installmentAmount) && installmentAmount > 0 ? installmentAmount : null,
 
         data.is_anonymous ? 1 : 0,
 

@@ -33,6 +33,7 @@ const DOCUMENT_TYPES = [
   "student_document",
   "guardian_photo",
   "acceptance_proof",
+  "payment_proof",
   "teacher_document",
   "certificate",
   "library_material",

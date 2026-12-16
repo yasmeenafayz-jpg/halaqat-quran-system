@@ -645,6 +645,8 @@ export async function onRequestGet(
 ) {
   const permission = await requirePermission(context.request, context.env, "payments.read");
   if (!permission.ok) return permission.response;
+  const activeRole = permission.user?.active_role || permission.user?.role || "";
+  if (["teacher", "sponsor", "supervisor"].includes(activeRole)) return errorResponse("FORBIDDEN", 403);
   const db = context.env?.DB;
 
   if (!db) {
@@ -908,6 +910,8 @@ export async function onRequestPost(
 ) {
   const permission = await requirePermission(context.request, context.env, "payments.write");
   if (!permission.ok) return permission.response;
+  const activeRole = permission.user?.active_role || permission.user?.role || "";
+  if (["teacher", "sponsor", "supervisor"].includes(activeRole)) return errorResponse("FORBIDDEN", 403);
   const db = context.env?.DB;
 
   if (!db) {
@@ -1326,6 +1330,8 @@ export async function onRequestPatch(
 ) {
   const permission = await requirePermission(context.request, context.env, "payments.write");
   if (!permission.ok) return permission.response;
+  const activeRole = permission.user?.active_role || permission.user?.role || "";
+  if (["teacher", "sponsor", "supervisor"].includes(activeRole)) return errorResponse("FORBIDDEN", 403);
   const db = context.env?.DB;
 
   if (!db) {

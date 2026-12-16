@@ -3,6 +3,7 @@ import {
   resolveUserScope,
   hasGlobalScope,
 } from "./_scope.js";
+import { supervisorDashboardData } from "./_supervisor.js";
 
 const HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -531,6 +532,13 @@ export async function onRequestGet(context) {
       return json(payload);
     }
 
+    const activeRole = user.active_role || user.role;
+
+    if (activeRole === "supervisor") {
+      payload.supervisor = await supervisorDashboardData(db, user.id);
+      return json(payload);
+    }
+
     const scope = await resolveUserScope(db, user);
 
     if (scope.studentIds.length > 0) {
@@ -547,8 +555,6 @@ export async function onRequestGet(context) {
         scope.teacherIds[0]
       );
     }
-
-    const activeRole = user.active_role || user.role;
 
     if (activeRole === "guardian") {
       payload.guardian = await guardianDashboard(db, user.id);
