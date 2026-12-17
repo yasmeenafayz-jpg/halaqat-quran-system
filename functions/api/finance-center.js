@@ -198,6 +198,8 @@ async function listDiscounts(db, studentIds = null, studentId = null) {
 }
 
 async function referralReport(db) {
+  const maxUses = await settingNumber(db, "referral.max_uses_per_code", 0);
+  const validDays = await settingNumber(db, "referral.valid_days", 0);
   const codes = await db
     .prepare(`
       SELECT rc.*, s.full_name AS owner_student_name, u.full_name AS owner_user_name,
@@ -228,9 +230,21 @@ async function referralReport(db) {
     .catch(() => ({ results: [] }));
 
   const rows = referrals?.results || [];
+  const codeRows = (codes?.results || []).map((row) => ({
+    ...row,
+    max_uses: maxUses,
+    valid_days: validDays,
+    remaining_uses: maxUses > 0
+      ? Math.max(0, maxUses - Number(row.total_referrals || 0))
+      : null,
+  }));
   return {
-    codes: codes?.results || [],
+    codes: codeRows,
     referrals: rows,
+    settings: {
+      max_uses_per_code: maxUses,
+      valid_days: validDays,
+    },
     totals: {
       referrals: rows.length,
       accepted: rows.filter((r) => r.status === "accepted").length,
@@ -750,6 +764,32 @@ export async function onRequestPost({ request, env }) {
     const code = await db.prepare(`SELECT * FROM referral_codes WHERE code = ?1 LIMIT 1`).bind(codeText).first();
     if (!code) return errorResponse("REFERRAL_CODE_NOT_FOUND", 404);
     if (Number(code.owner_student_id) === studentId || (student.user_id && Number(code.owner_user_id) === Number(student.user_id))) {
+      return errorResponse("SELF_REFERRAL", 400);
+    }
+
+    const maxUses = await settingNumber(db, "referral.max_uses_per_code", 0);
+    const validDays = await settingNumber(db, "referral.valid_days", 0);
+    if (validDays > 0) {
+      const createdMs = new Date(`${code.created_at || ""}Z`).getTime();
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > validDays * 86400 * 1000) {
+        return errorResponse("REFERRAL_CODE_EXPIRED", 409, { message: "انتهت صلاحية كود الإحالة." });
+      }
+    }
+    if (maxUses > 0) {
+      const used = await db
+        .prepare(`SELECT COUNT(*) AS count FROM referrals WHERE referral_code = ?1 AND status != 'cancelled'`)
+        .bind(codeText)
+        .first();
+      if (Number(used?.count || 0) >= maxUses) {
+        return errorResponse("REFERRAL_CODE_LIMIT_REACHED", 409, { message: "تم استخدام كود الإحالة بالحد الأقصى المسموح." });
+      }
+    }
+
+    // Abuse guard: block self-referral of the same student or account.
+    if (Number(code.owner_student_id || 0) > 0 && Number(code.owner_student_id) === Number(studentId)) {
+      return errorResponse("SELF_REFERRAL", 400);
+    }
+    if (Boolean(code.owner_user_id) && Boolean(student.user_id) && Number(code.owner_user_id) === Number(student.user_id)) {
       return errorResponse("SELF_REFERRAL", 400);
     }
     const duplicate = await db

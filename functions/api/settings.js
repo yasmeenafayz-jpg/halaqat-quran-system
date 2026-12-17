@@ -456,6 +456,11 @@ async function onRequestPost(context) {
           scope_id: scopeId,
           is_sensitive: isSensitive,
         },
+        oldValues: null,
+        newValues: {
+          setting_value: normalized,
+          description,
+        },
       }
     );
 
@@ -659,13 +664,20 @@ async function onRequestPatch(context) {
         entityType: "system_setting",
         entityId: existing.id,
         request: context.request,
-        details: {
-          setting_key:
-            existing.setting_key,
-          scope_type:
-            existing.scope_type,
-          scope_id:
-            existing.scope_id,
+                details: {
+          setting_key: existing.setting_key,
+          scope_type: existing.scope_type,
+          scope_id: existing.scope_id,
+          old_value: existing.setting_value,
+          new_value: normalizedValue,
+        },
+        oldValues: {
+          setting_value: existing.setting_value,
+          description: existing.description,
+        },
+        newValues: {
+          setting_value: normalizedValue,
+          description,
         },
       }
     );

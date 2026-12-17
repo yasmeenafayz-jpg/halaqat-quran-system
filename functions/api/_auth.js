@@ -626,35 +626,67 @@ async function writeAudit(
         ? details
         : JSON.stringify(details);
 
-  await env.DB
-    .prepare(`
-      INSERT INTO audit_logs (
-        user_id,
-        action,
-        entity_type,
-        entity_id,
-        ip_address,
-        user_agent,
-        details
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `)
-    .bind(
-      options.userId ?? null,
-      options.action,
-      options.entityType ??
-        options.entity ??
-        null,
-      options.entityId ?? null,
-      options.request
-        ? getClientIp(options.request)
-        : null,
-      options.request
-        ? getUserAgent(options.request)
-        : null,
-      detailsJson
-    )
-    .run();
+  const toJson = (value) =>
+    value === null || value === undefined
+      ? null
+      : typeof value === "string"
+        ? value
+        : JSON.stringify(value);
+
+  const values = [
+    options.userId ?? null,
+    options.action,
+    options.entityType ?? options.entity ?? null,
+    options.entityId ?? null,
+    options.request ? getClientIp(options.request) : null,
+    options.request ? getUserAgent(options.request) : null,
+    detailsJson,
+    options.status || "success",
+    toJson(options.oldValues ?? null),
+    toJson(options.newValues ?? null),
+  ];
+
+  try {
+    await env.DB
+      .prepare(`
+        INSERT INTO audit_logs (
+          user_id,
+          action,
+          entity_type,
+          entity_id,
+          ip_address,
+          user_agent,
+          details,
+          status,
+          old_values,
+          new_values
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .bind(...values)
+      .run();
+  } catch (error) {
+    // Older databases before migration 066 still get the legacy columns.
+    if (!String(error?.message || "").includes("no such column")) {
+      throw error;
+    }
+
+    await env.DB
+      .prepare(`
+        INSERT INTO audit_logs (
+          user_id,
+          action,
+          entity_type,
+          entity_id,
+          ip_address,
+          user_agent,
+          details
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .bind(...values.slice(0, 7))
+      .run();
+  }
 }
 
 export {

@@ -536,6 +536,121 @@ async function teachersReport(db) {
   return rows.sort((a, b) => (b.students || 0) - (a.students || 0));
 }
 
+/* ---------- programs & circles performance ---------- */
+
+const CIRCLE_TYPE_LABELS = {
+  group: "جماعي",
+  individual: "فردي",
+  pair: "ثنائي",
+  trial: "تجريبي",
+  azhari: "أزهري",
+  intensive: "مكثف",
+};
+
+async function programsReport(db) {
+  const circlesResult = await db
+    .prepare(`
+      SELECT
+        c.id,
+        c.name,
+        COALESCE(NULLIF(c.extended_type, ''), c.circle_type) AS circle_type,
+        COALESCE(NULLIF(c.lifecycle_status, ''), c.status) AS status,
+        c.level_name,
+        c.capacity,
+        t.full_name AS teacher_name,
+        (SELECT COUNT(DISTINCT ce.student_id) FROM circle_enrollments ce
+          WHERE ce.circle_id = c.id AND ce.status IN ('active', 'pending')) AS students,
+        (SELECT COUNT(*) FROM sessions s WHERE s.circle_id = c.id) AS sessions_total,
+        (SELECT COUNT(*) FROM sessions s WHERE s.circle_id = c.id AND s.status = 'completed') AS sessions_completed,
+        (SELECT COUNT(*) FROM attendance a INNER JOIN sessions s ON s.id = a.session_id
+          WHERE s.circle_id = c.id AND a.status = 'present') AS present,
+        (SELECT COUNT(*) FROM attendance a INNER JOIN sessions s ON s.id = a.session_id
+          WHERE s.circle_id = c.id AND a.status = 'absent') AS absent,
+        (SELECT COUNT(*) FROM recitation_records rr WHERE rr.circle_id = c.id) AS recitations,
+        (SELECT COALESCE(AVG(rr.grade), 0) FROM recitation_records rr WHERE rr.circle_id = c.id AND rr.grade IS NOT NULL) AS avg_recitation_grade,
+        (SELECT COALESCE(AVG(CAST(t2.percentage AS REAL)), 0) FROM tests t2 WHERE t2.circle_id = c.id) AS avg_exam
+      FROM circles c
+      LEFT JOIN teachers t ON t.id = c.teacher_id
+      ORDER BY students DESC, c.id DESC
+      LIMIT 500
+    `)
+    .all()
+    .catch(() => ({ results: [] }));
+
+  const circles = (circlesResult?.results || []).map((row) => {
+    const marked = Number(row.present || 0) + Number(row.absent || 0);
+    return {
+      ...row,
+      circle_type: row.circle_type || "group",
+      circle_type_label: CIRCLE_TYPE_LABELS[row.circle_type] || row.circle_type || "جماعي",
+      attendance_rate: marked ? Math.round((Number(row.present || 0) / marked) * 100) : null,
+      completion_rate: Number(row.sessions_total || 0)
+        ? Math.round((Number(row.sessions_completed || 0) / Number(row.sessions_total || 0)) * 100)
+        : null,
+      avg_recitation_grade: Math.round(Number(row.avg_recitation_grade || 0) * 10) / 10,
+      avg_exam: Math.round(Number(row.avg_exam || 0) * 10) / 10,
+    };
+  });
+
+  const programs = {};
+  for (const row of circles) {
+    const key = row.circle_type;
+    if (!programs[key]) {
+      programs[key] = {
+        type: key,
+        label: row.circle_type_label,
+        circles: 0,
+        active_circles: 0,
+        students: 0,
+        sessions_total: 0,
+        sessions_completed: 0,
+        present: 0,
+        absent: 0,
+        recitations: 0,
+      };
+    }
+    const item = programs[key];
+    item.circles += 1;
+    if (row.status === "active") item.active_circles += 1;
+    item.students += Number(row.students || 0);
+    item.sessions_total += Number(row.sessions_total || 0);
+    item.sessions_completed += Number(row.sessions_completed || 0);
+    item.present += Number(row.present || 0);
+    item.absent += Number(row.absent || 0);
+    item.recitations += Number(row.recitations || 0);
+  }
+
+  const summaries = Object.values(programs).map((item) => {
+    const marked = item.present + item.absent;
+    return {
+      ...item,
+      attendance_rate: marked ? Math.round((item.present / marked) * 100) : null,
+      completion_rate: item.sessions_total
+        ? Math.round((item.sessions_completed / item.sessions_total) * 100)
+        : null,
+    };
+  }).sort((a, b) => b.students - a.students);
+
+  return { programs: summaries, circles };
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function csvResponse(rows, filename) {
+  const body = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 /* ---------- admin insights ---------- */
 
 async function insightsReport(db) {
@@ -746,7 +861,46 @@ export async function onRequestGet({ request, env }) {
   }
 
   if (type === "teachers") {
-    return json({ success: true, type, teachers: await teachersReport(db) });
+    const teachers = await teachersReport(db);
+    if (url.searchParams.get("format") === "csv") {
+      const rows = [[
+        "teacher_name", "phone", "specialization", "circles", "students",
+        "sessions_30d", "completed_30d", "commitment_percent", "reports_30d",
+        "student_quality", "feedback_rating", "recitations_recorded", "dues_pending",
+      ]];
+      for (const row of teachers) {
+        rows.push([
+          row.teacher.full_name, row.teacher.phone, row.teacher.specialization,
+          row.circles, row.students, row.sessions_30d, row.completed_30d,
+          row.commitment, row.reports_30d, row.student_quality,
+          row.feedback_rating, row.recitations_recorded, row.dues_pending,
+        ]);
+      }
+      return csvResponse(rows, `teachers-report-${todayString()}.csv`);
+    }
+    return json({ success: true, type, teachers });
+  }
+
+  if (type === "programs") {
+    const report = await programsReport(db);
+    if (url.searchParams.get("format") === "csv") {
+      const rows = [[
+        "circle_name", "program", "status", "teacher_name", "level_name",
+        "students", "sessions_total", "sessions_completed", "completion_percent",
+        "present", "absent", "attendance_percent", "recitations",
+        "avg_recitation_grade", "avg_exam",
+      ]];
+      for (const row of report.circles) {
+        rows.push([
+          row.name, row.circle_type_label, row.status, row.teacher_name,
+          row.level_name, row.students, row.sessions_total, row.sessions_completed,
+          row.completion_rate, row.present, row.absent, row.attendance_rate,
+          row.recitations, row.avg_recitation_grade, row.avg_exam,
+        ]);
+      }
+      return csvResponse(rows, `programs-performance-${todayString()}.csv`);
+    }
+    return json({ success: true, type, report });
   }
 
   if (type === "insights") {

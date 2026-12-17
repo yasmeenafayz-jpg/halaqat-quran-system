@@ -17,6 +17,7 @@ import {
 } from "./_auth.js";
 import { hashPassword } from "./_password.js";
 import { hasGlobalScope } from "./_scope.js";
+import { checkRateLimit, clientIp } from "./_security.js";
 
 const CODE_MINUTES = 30;
 const MAX_ATTEMPTS = 8;
@@ -161,6 +162,26 @@ export async function onRequestPost(context) {
   if (action === "request") {
     if (!identifier) {
       return errorResponse("IDENTIFIER_REQUIRED");
+    }
+
+    const limit = await checkRateLimit(
+      db,
+      "password-reset",
+      `${clientIp(request)}:${identifier.toLowerCase()}`,
+      { limit: 10, windowSeconds: 600 }
+    );
+
+    if (!limit.allowed) {
+      return json(
+        {
+          success: false,
+          error: "TOO_MANY_ATTEMPTS",
+          message: "طلبات كثيرة. حاولي مرة أخرى بعد قليل.",
+          retry_after: limit.retryAfter,
+        },
+        429,
+        { "Retry-After": String(limit.retryAfter) }
+      );
     }
 
     try {

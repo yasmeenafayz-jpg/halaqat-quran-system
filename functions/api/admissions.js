@@ -26,6 +26,7 @@ import { hashPassword } from "./_password.js";
 
 import { settingNumber, moveWallet, PRICE_NOT_SET_MESSAGE } from "./_billing.js";
 import { hasGlobalScope } from "./_scope.js";
+import { checkRateLimit, clientIp } from "./_security.js";
 
 const EDUCATION_STAGES = [
   { value: "primary_1", label: "الصف الأول الابتدائي" },
@@ -488,6 +489,26 @@ export async function onRequestPost(context) {
     return errorResponse("INVALID_REQUEST_BODY");
   }
 
+  const applyLimit = await checkRateLimit(
+    db,
+    "admission-apply",
+    clientIp(request),
+    { limit: 15, windowSeconds: 600 }
+  );
+
+  if (!applyLimit.allowed) {
+    return json(
+      {
+        success: false,
+        error: "TOO_MANY_ATTEMPTS",
+        message: "طلبات كثيرة من نفس الجهاز. حاولي بعد قليل.",
+        retry_after: applyLimit.retryAfter,
+      },
+      429,
+      { "Retry-After": String(applyLimit.retryAfter) }
+    );
+  }
+
   const fullName = clean(body.full_name);
   const phone = normalizePhone(body.phone);
   const email = clean(body.email).toLowerCase();
@@ -763,31 +784,74 @@ export async function onRequestPost(context) {
     /*
      * A referral code gives the new student a discount on the
      * prepaid amount and a reward to the code owner. Both amounts
-     * come from the system settings.
+     * come from the system settings, and the admin conditions
+     * (max uses / valid days / no same-household referral) apply.
      */
-    const referralCode = nullable(body.referral_code)
+    const referralCodeInput = nullable(body.referral_code)
       ? String(body.referral_code).trim().toUpperCase().slice(0, 40)
       : null;
+    let referralApplied = false;
+    let appliedDiscount = 0;
 
-    if (referralCode) {
+    if (referralCodeInput) {
       const ownerCode = await db
         .prepare(`SELECT * FROM referral_codes WHERE code = ?1 LIMIT 1`)
-        .bind(referralCode)
+        .bind(referralCodeInput)
         .first();
 
       if (ownerCode) {
-        const discount = await settingNumber(db, "referral.new_discount_amount", 0);
-        const reward = await settingNumber(db, "referral.owner_reward_amount", 0);
+        const maxUses = await settingNumber(db, "referral.max_uses_per_code", 0);
+        const validDays = await settingNumber(db, "referral.valid_days", 0);
+        const used = await db
+          .prepare(`SELECT COUNT(*) AS count FROM referrals WHERE referral_code = ?1 AND status != 'cancelled'`)
+          .bind(referralCodeInput)
+          .first();
 
-        await db
-          .prepare(`
-            INSERT INTO referrals
-              (referral_code, application_id, new_discount, owner_reward,
-               owner_reward_type, status)
-            VALUES (?1, ?2, ?3, ?4, 'credit', 'pending')
-          `)
-          .bind(referralCode, created.id, discount, reward)
-          .run();
+        const createdMs = new Date(`${ownerCode.created_at || ""}Z`).getTime();
+        const expired = validDays > 0 && Number.isFinite(createdMs) &&
+          (Date.now() - createdMs) > validDays * 86400 * 1000;
+        const limitReached = maxUses > 0 && Number(used?.count || 0) >= maxUses;
+
+        let sameHousehold = false;
+        if (ownerCode.owner_student_id) {
+          const owner = await db
+            .prepare(`SELECT phone, guardian_phone FROM students WHERE id = ?1 LIMIT 1`)
+            .bind(ownerCode.owner_student_id)
+            .first();
+          const cleanPhone = (value) => String(value || "").replace(/[^\d+]/g, "");
+          sameHousehold = Boolean(
+            (owner?.phone && cleanPhone(owner.phone) === cleanPhone(phone)) ||
+            (owner?.guardian_phone && cleanPhone(owner.guardian_phone) === cleanPhone(phone))
+          );
+        }
+        if (!sameHousehold && ownerCode.owner_user_id) {
+          const ownerUser = await db
+            .prepare(`SELECT phone, email FROM users WHERE id = ?1 LIMIT 1`)
+            .bind(ownerCode.owner_user_id)
+            .first();
+          const cleanPhone = (value) => String(value || "").replace(/[^\d+]/g, "");
+          sameHousehold = Boolean(
+            (ownerUser?.phone && cleanPhone(ownerUser.phone) === cleanPhone(phone)) ||
+            (ownerUser?.email && email && String(ownerUser.email).toLowerCase() === email)
+          );
+        }
+
+        if (!expired && !limitReached && !sameHousehold) {
+          const discount = await settingNumber(db, "referral.new_discount_amount", 0);
+          const reward = await settingNumber(db, "referral.owner_reward_amount", 0);
+
+          await db
+            .prepare(`
+              INSERT INTO referrals
+                (referral_code, application_id, new_discount, owner_reward,
+                 owner_reward_type, status)
+              VALUES (?1, ?2, ?3, ?4, 'credit', 'pending')
+            `)
+            .bind(referralCodeInput, created.id, discount, reward)
+            .run();
+          referralApplied = true;
+          appliedDiscount = discount;
+        }
       }
     }
 
@@ -816,10 +880,8 @@ export async function onRequestPost(context) {
           id: created.id,
           reference_code: created.reference_code,
           trial_required: trackType === "individual",
-          referral_code: referralCode,
-          referral_discount: referralCode
-            ? await settingNumber(db, "referral.new_discount_amount", 0)
-            : 0,
+          referral_code: referralApplied ? referralCodeInput : null,
+          referral_discount: referralApplied ? appliedDiscount : 0,
         },
       },
       201

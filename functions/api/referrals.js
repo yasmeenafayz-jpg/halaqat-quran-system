@@ -149,6 +149,8 @@ export async function onRequestGet({ request, env }) {
       ...(await listPayload(db)),
       new_discount_amount: await settingNumber(db, "referral.new_discount_amount", 0),
       owner_reward_amount: await settingNumber(db, "referral.owner_reward_amount", 0),
+      max_uses_per_code: await settingNumber(db, "referral.max_uses_per_code", 0),
+      valid_days: await settingNumber(db, "referral.valid_days", 0),
     });
   }
 
@@ -181,6 +183,8 @@ export async function onRequestGet({ request, env }) {
     referrals: referrals?.results || [],
     new_discount_amount: await settingNumber(db, "referral.new_discount_amount", 0),
     owner_reward_amount: await settingNumber(db, "referral.owner_reward_amount", 0),
+    max_uses_per_code: await settingNumber(db, "referral.max_uses_per_code", 0),
+    valid_days: await settingNumber(db, "referral.valid_days", 0),
   });
 }
 
@@ -202,9 +206,21 @@ export async function onRequestPost({ request, env }) {
 
     const changes = [];
 
+    const numericFields = [...new Set([
+      body.new_discount_amount,
+      body.owner_reward_amount,
+      body.max_uses_per_code,
+      body.valid_days,
+    ].filter((v) => v !== undefined && v !== null && v !== "").map(Number))];
+    if (numericFields.some((n) => !Number.isFinite(n) || n < 0)) {
+      return errorResponse("INVALID_AMOUNT");
+    }
+
     for (const [key, label, value] of [
       ["referral.new_discount_amount", "خصم الطالبة الجديدة من الإحالة", body.new_discount_amount],
       ["referral.owner_reward_amount", "مكافأة صاحبة كود الإحالة", body.owner_reward_amount],
+      ["referral.max_uses_per_code", "الحد الأقصى لاستخدام كود الإحالة (0 = بلا حد)", body.max_uses_per_code],
+      ["referral.valid_days", "صلاحية كود الإحالة بالأيام (0 = بلا انتهاء)", body.valid_days],
     ]) {
       if (value === undefined || value === null || value === "") continue;
 

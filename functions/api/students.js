@@ -750,13 +750,52 @@ export async function onRequestGet(
         .bind(...params)
         .all();
 
+    const rows = result.results || [];
+
+    if (url.searchParams.get("format") === "csv") {
+      const csvCell = (value) => {
+        const text = String(value ?? "");
+        return /[",\r\n]/.test(text)
+          ? `"${text.replace(/"/g, '""')}"`
+          : text;
+      };
+      const header = isTeacher
+        ? ["الاسم", "الكود", "الحالة"]
+        : [
+            "الاسم", "الكود", "الهاتف", "البريد", "ولي الأمر", "هاتف ولي الأمر",
+            "المستوى التعليمي", "الحالة", "المحفوظ (أجزاء)", "السور المحفوظة",
+            "المراجعة (أجزاء)", "تاريخ الالتزام",
+          ];
+      const csvRows = [header];
+      for (const row of rows) {
+        csvRows.push(
+          isTeacher
+            ? [row.full_name, row.student_code, row.status]
+            : [
+                row.full_name, row.student_code, row.phone, row.email,
+                row.guardian_name, row.guardian_phone, row.educational_level,
+                row.status, row.memorized_juz, row.memorized_surahs_count,
+                row.reviewed_juz, row.created_at,
+              ]
+        );
+      }
+      const body =
+        "\uFEFF" +
+        csvRows.map((line) => line.map(csvCell).join(",")).join("\r\n");
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="students-${new Date().toISOString().slice(0, 10)}.csv"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     return json({
       ok: true,
-      data:
-        result.results || [],
-      count:
-        result.results?.length ||
-        0,
+      data: rows,
+      count: rows.length,
     });
   } catch (errorObject) {
     console.error(

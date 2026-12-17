@@ -6,6 +6,8 @@ import {
   generateSeries
 } from "./schedule-generate.js";
 
+import { runNotificationJobs } from "./_reminder-jobs.js";
+
 const WINDOW_DAYS = 60;
 const MAX_GENERATION_DAYS = 366;
 
@@ -226,6 +228,11 @@ export async function onRequestPost({
       );
     }
 
+    const notifications = await runNotificationJobs(env.DB).catch((error) => {
+      console.error("CRON_NOTIFICATION_JOBS_ERROR", error?.message || error);
+      return { error: "NOTIFICATION_JOBS_FAILED" };
+    });
+
     return json({
       success: true,
       automated: true,
@@ -235,7 +242,8 @@ export async function onRequestPost({
         end_date: rangeEnd
       },
       totals,
-      details
+      details,
+      notifications
     });
   } catch (error) {
     return json(

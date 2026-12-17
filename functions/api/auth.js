@@ -13,6 +13,8 @@ import {
   verifyPassword,
 } from "./_password.js";
 
+import { checkRateLimit, clientIp } from "./_security.js";
+
 async function handleLogin(request, env) {
 
 
@@ -64,6 +66,27 @@ async function handleLogin(request, env) {
           "يرجى إدخال رقم الهاتف أو البريد الإلكتروني وكلمة المرور.",
       },
       400
+    );
+  }
+
+  const limit = await checkRateLimit(
+    env.DB,
+    "login",
+    `${clientIp(request)}:${identifier.toLowerCase()}`,
+    { limit: 20, windowSeconds: 300 }
+  );
+
+  if (!limit.allowed) {
+    return json(
+      {
+        success: false,
+        authenticated: false,
+        error: "TOO_MANY_ATTEMPTS",
+        message: "محاولات دخول كثيرة. حاولي مرة أخرى بعد قليل.",
+        retry_after: limit.retryAfter,
+      },
+      429,
+      { "Retry-After": String(limit.retryAfter) }
     );
   }
 
